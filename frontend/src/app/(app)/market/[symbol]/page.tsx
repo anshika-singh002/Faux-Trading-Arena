@@ -10,7 +10,7 @@ import {
 import {
   formatCurrency, formatPercent, formatVolume,
 } from "@/lib/format";
-import { apiPlaceOrder, apiGetPortfolio, apiModel1PredictSymbol, apiGetRisk, type Model1Prediction, type RiskReport } from "@/lib/api";
+import { apiPlaceOrder, apiGetPortfolio, apiModel1PredictSymbol, apiGetRisk, type Model1Prediction, type RiskReport, type PlaceOrderResponse } from "@/lib/api";
 import { useLiveMarket } from "@/lib/live-market";
 import { useAssets } from "@/lib/assets";
 import { useAuthStore } from "@/lib/auth-store";
@@ -30,27 +30,6 @@ function KeyStatRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ConfidenceBar({ score }: { score: number }) {
-  const pct = Math.round(score * 100);
-  const color = pct >= 70 ? "var(--color-positive)" : pct >= 45 ? "var(--color-warning)" : "var(--color-negative)";
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-      <div style={{
-        flex: 1,
-        height: 6,
-        borderRadius: 3,
-        background: "var(--color-border)",
-        overflow: "hidden",
-      }}>
-        <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 3 }} />
-      </div>
-      <span style={{ fontSize: "0.75rem", fontFamily: "var(--font-mono)", color, minWidth: 32 }}>
-        {pct}%
-      </span>
-    </div>
-  );
-}
-
 // Trade panel component
 function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: number }) {
   const { quotes } = useLiveMarket();
@@ -61,6 +40,7 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
   const [limitPrice, setLimitPrice] = useState<string>(currentPrice.toFixed(2));
   const [step, setStep]         = useState<"form" | "confirm" | "submitting" | "done" | "error">("form");
   const [errorMsg, setErrorMsg] = useState<string>("");
+  const [placed, setPlaced]     = useState<PlaceOrderResponse | null>(null);
   // Live portfolio — fetched once
   const [liveCash, setLiveCash]     = useState<number>(user?.virtualBalance ?? 0);
   const [liveQty, setLiveQty]       = useState<number>(0);
@@ -88,7 +68,7 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
 
     // Rules-based risk check on the stock's real price history
     apiGetRisk(symbol).then(setRisk).catch(() => setRisk(null));
-  }, [symbol]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [symbol]);
 
   // Show "best time to sell" if user holds this stock AND it's up today
   const stockIsUpToday = (quotes[symbol]?.changePercent ?? 0) > 0;
@@ -118,12 +98,22 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
   const canAfford = side === "buy" ? (total + fee) <= liveCash : true;
   const canSell   = side === "sell" ? liveQty >= quantity : true;
   const canProceed = quantity > 0 && canAfford && canSell;
+  // A limit already met by the current price fills straight away: a sell limit is not a stop-loss
+  const fillsAtOnce = orderType === "limit" && quantity > 0 && parseFloat(limitPrice) > 0 &&
+    (side === "buy" ? parseFloat(limitPrice) >= currentPrice : parseFloat(limitPrice) <= currentPrice);
+  const fillsAtOnceWarning = fillsAtOnce && (
+    <div role="alert" style={{ background: "var(--color-warning-dim)", border: "1px solid var(--color-warning)", borderRadius: "var(--radius-md)", padding: "0.625rem 0.75rem", marginBottom: "0.875rem", fontSize: "0.75rem", color: "var(--color-text-2)", lineHeight: 1.5, textAlign: "left" }}>
+      <strong style={{ color: "var(--color-warning)" }}>This will {side} almost immediately.</strong>{" "}
+      A {side} limit fills when the price is at or {side === "buy" ? "below" : "above"} your limit, and the current price ({formatCurrency(currentPrice)}) already is.
+      {side === "sell" && " It will not wait for the price to fall, so it cannot be used as a stop-loss."}
+    </div>
+  );
 
   async function handleConfirm() {
     setStep("submitting");
     setErrorMsg("");
     try {
-      await apiPlaceOrder({
+      const result = await apiPlaceOrder({
         symbol,
         side,
         order_type: orderType,
@@ -137,6 +127,7 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
       const pos = updated.positions.find(px => px.symbol === symbol);
       setLiveQty(pos?.quantity ?? 0);
       setLiveAvgCost(pos?.avg_cost ?? 0);
+      setPlaced(result);
       setStep("done");
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Order failed. Please try again.");
@@ -151,6 +142,15 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
     const q = quotes[symbol];
     const isStockUp   = (q?.changePercent ?? 0) > 0;
     const isStockDown = (q?.changePercent ?? 0) < 0;
+
+    // A limit order that has not filled yet: nothing has been bought or sold
+    if (placed?.status === "open") {
+      return {
+        icon: <Activity size={28} />, color: "var(--color-text-2)", bg: "var(--color-surface-2)",
+        title: "Limit order placed.",
+        body: `Waiting for ${symbol} to reach ${formatCurrency(placed.price ?? 0)}. ${placed.side === "buy" ? "The cash stays" : "The shares stay"} reserved until it fills. You can cancel it on the Orders page.`,
+      };
+    }
 
     if (side === "sell") {
       const sellPrice = parseFloat(qty) * currentPrice;
@@ -174,8 +174,8 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
     if (isStockUp && aiDirection !== "DOWN") {
       return {
         icon: <CheckCircle size={28} />, color: "var(--color-positive)", bg: "var(--color-positive-dim)",
-        title: "Well-timed entry.",
-        body: `${symbol} is up today and the AI signal is positive. This looks like a good moment to buy.`,
+        title: "Order placed.",
+        body: `${symbol} is up today. Prices can reverse after a rise, and the AI signals are only weak evidence, so size the position carefully and have an exit plan.`,
       };
     }
     if (isStockDown && aiDirection === "DOWN") {
@@ -216,11 +216,11 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
         </div>
         <div style={{ background: "var(--color-bg-elevated)", borderRadius: "var(--radius-md)", padding: "0.75rem", marginBottom: "1.25rem", fontSize: "0.8125rem" }}>
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-            <span style={{ color: "var(--color-text-3)" }}>{side === "buy" ? "Bought" : "Sold"}</span>
+            <span style={{ color: "var(--color-text-3)" }}>{placed?.status === "open" ? (side === "buy" ? "Waiting to buy" : "Waiting to sell") : side === "buy" ? "Bought" : "Sold"}</span>
             <span style={{ fontFamily: "var(--font-mono)", fontWeight: 600 }}>{qty} × {symbol}</span>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <span style={{ color: "var(--color-text-3)" }}>Cash remaining</span>
+            <span style={{ color: "var(--color-text-3)" }}>{placed?.status === "open" ? "Cash balance" : "Cash remaining"}</span>
             <span style={{ fontFamily: "var(--font-mono)", fontWeight: 600, color: "var(--color-text)" }}>{formatCurrency(liveCash)}</span>
           </div>
         </div>
@@ -297,6 +297,7 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
             </span>
           </div>
         </div>
+        {fillsAtOnceWarning}
         <div style={{ fontSize: "0.75rem", color: "var(--color-text-3)", marginBottom: "1rem", display: "flex", gap: 6 }}>
           <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
           Virtual funds only. No real money is involved.
@@ -463,6 +464,8 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
           </div>
         </div>
       )}
+
+      {fillsAtOnceWarning}
 
       {/* Review button */}
       <button
@@ -727,7 +730,7 @@ export default function AssetDetailPage({ params }: PageProps) {
       </div>
 
       {/* Main layout */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 320px", gap: "1.25rem", alignItems: "start" }}>
+      <div className="layout-trade">
         {/* Left: chart + details */}
         <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
 

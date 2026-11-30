@@ -54,18 +54,6 @@ const PRESETS = [
   { label: "₹1 Crore", amount: 10_000_000 },
 ];
 
-const PROFILE_ICONS: Record<AdvisorRiskProfileKey, React.ReactNode> = {
-  conservative: <ShieldCheck size={20} style={{ color: "var(--color-positive)" }} />,
-  balanced: <Scale size={20} style={{ color: "var(--color-brand)" }} />,
-  aggressive: <Flame size={20} style={{ color: "var(--color-negative)" }} />,
-};
-
-const PROFILE_COLORS: Record<AdvisorRiskProfileKey, string> = {
-  conservative: "var(--color-positive)",
-  balanced: "var(--color-brand)",
-  aggressive: "var(--color-negative)",
-};
-
 const DEFAULT_PROFILES: AdvisorRiskProfile[] = [
   {
     id: "conservative",
@@ -103,7 +91,7 @@ export default function AdvisorPage() {
   const { user } = useAuthStore();
   const availableCash = user?.virtualBalance ?? 10_000_000;
 
-  const [profiles, setProfiles] = useState<AdvisorRiskProfile[]>(DEFAULT_PROFILES);
+  const [, setProfiles] = useState<AdvisorRiskProfile[]>(DEFAULT_PROFILES);
   const [selectedProfile, setSelectedProfile] = useState<AdvisorRiskProfileKey>("balanced");
   const [amountStr, setAmountStr] = useState<string>("1000000");
   const [loading, setLoading] = useState<boolean>(false);
@@ -679,7 +667,7 @@ export default function AdvisorPage() {
           </div>
 
           {/* Two Columns: Allocations Table (Left) + Sector Breakdown (Right) */}
-          <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: "1.5rem", marginBottom: "1.5rem" }}>
+          <div className="layout-advisor">
             {/* Stock Allocation Table */}
             <div
               style={{

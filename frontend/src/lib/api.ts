@@ -25,6 +25,29 @@ export function clearToken(): void {
   localStorage.removeItem("faux_token");
 }
 
+// ── Errors ──────────────────────────────────────────────────
+
+const FIELD_NAMES: Record<string, string> = {
+  display_name: "Display name", username: "Username", email: "Email", password: "Password",
+  quantity: "Quantity", price: "Price", amount: "Amount", starting_capital: "Starting capital",
+  fee_percent: "Fee", slippage_percent: "Slippage", message: "Message", name: "Name", rules: "Rules",
+};
+
+/** The server sends either a sentence, or (for invalid input) a list of {loc, msg}. */
+export function errorMessage(detail: unknown, fallback: string): string {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const lines = detail.flatMap((item: { loc?: unknown[]; msg?: unknown }) => {
+      if (typeof item?.msg !== "string") return [];
+      const field = String(item.loc?.[item.loc.length - 1] ?? "");
+      const message = item.msg.replace(/^Value error, /, "");
+      return [FIELD_NAMES[field] ? `${FIELD_NAMES[field]}: ${message}` : message];
+    });
+    if (lines.length) return lines.join(". ");
+  }
+  return fallback;
+}
+
 // ── Core fetch ──────────────────────────────────────────────
 
 interface ApiOptions extends Omit<RequestInit, "body"> {
@@ -58,7 +81,7 @@ export async function apiFetch<T = unknown>(
     let detail = `HTTP ${res.status}`;
     try {
       const json = await res.json();
-      detail = json.detail ?? JSON.stringify(json);
+      detail = errorMessage(json.detail, detail);
     } catch {
       // response wasn't JSON
     }
@@ -127,6 +150,48 @@ export interface PredictionResult {
   risk_factors: string[];
   generated_at: string;
   is_mock: boolean;
+  /** real class probabilities from Model 2 (null for mock output) */
+  probabilities: { buy: number; hold: number; sell: number } | null;
+}
+
+export interface RiskForecast {
+  symbol: string;
+  company: string;
+  /** probability that volatility over the next 10 trading days exceeds the last 20 days' */
+  p_rise: number;
+  outlook: "rising" | "steady" | "falling";
+  base_rate: number | null;
+  current_volatility_pct: number | null;
+  generated_at: string;
+}
+
+export async function apiRiskForecastAll(): Promise<RiskForecast[]> {
+  return apiFetch<RiskForecast[]>("/ai/risk-forecast");
+}
+
+export interface ModelPerformance {
+  model3: {
+    /** share of training periods in which volatility rose */
+    base_rate: number | null;
+    task: string; accuracy: number | null; baseline_accuracy: number | null; auc: number | null;
+    naive_auc: number | null; walk_forward_auc: number | null;
+    top_quintile_rise_rate: number | null; bottom_quintile_rise_rate: number | null;
+    test_period: string; samples: number | null; evaluation: string;
+  };
+  model1: {
+    task: string; accuracy: number | null; baseline_accuracy: number | null; auc: number | null;
+    walk_forward_auc: number | null; test_period: string; samples: number | null; evaluation: string;
+  };
+  model2: {
+    task: string; accuracy: number | null; baseline_accuracy: number | null;
+    buy_auc: number | null; sell_auc: number | null; buy_precision: number | null; sell_precision: number | null;
+    avg_return_after_buy_pct: number | null; avg_return_after_sell_pct: number | null; avg_return_all_days_pct: number | null;
+    test_period: string; samples: number | null; evaluation: string;
+  };
+}
+
+export async function apiModelPerformance(): Promise<ModelPerformance> {
+  return apiFetch<ModelPerformance>("/ai/model-performance");
 }
 
 export async function apiPredict(symbol: string): Promise<PredictionResult> {
@@ -207,6 +272,15 @@ export async function apiGetPortfolio(): Promise<PortfolioSummary> {
   return apiFetch<PortfolioSummary>("/portfolio/");
 }
 
+export interface PortfolioHistoryPoint {
+  date: string; // YYYY-MM-DD
+  value: number;
+}
+
+export async function apiGetPortfolioHistory(days = 90): Promise<PortfolioHistoryPoint[]> {
+  return apiFetch<PortfolioHistoryPoint[]>(`/portfolio/history?days=${days}`);
+}
+
 // ── Orders endpoints ────────────────────────────────────────
 
 export interface OrderOut {
@@ -278,6 +352,10 @@ export async function apiPlaceOrder(payload: PlaceOrderRequest): Promise<PlaceOr
   });
 }
 
+export async function apiCancelOrder(orderId: string): Promise<PlaceOrderResponse> {
+  return apiFetch<PlaceOrderResponse>(`/trading/order/${orderId}`, { method: "DELETE" });
+}
+
 // ── Model 1 endpoints ───────────────────────────────────────
 
 export interface Model1Prediction {
@@ -302,8 +380,14 @@ export interface Model1AllResponse {
     model_type: string;
     n_features: number;
     train_period: string;
+    /** accuracy on data the model never saw (held-out test period) */
     test_accuracy: string;
     test_auc: number;
+    /** accuracy of always guessing UP on the same test period */
+    baseline_accuracy: string;
+    test_period: string;
+    walk_forward_auc: number | null;
+    evaluation: string;
     prediction_type: string;
     classes: string[];
   };
@@ -595,6 +679,28 @@ export interface CoachReply {
   content: string;
   context_used: string[];
   is_mock: boolean;
+  /** true when the language model wrote the answer */
+  ai: boolean;
+}
+
+export interface CoachStatus {
+  ai_enabled: boolean;
+  provider: "Groq" | "Gemini" | null;
+  model: string | null;
+  /** false for the shared demo account */
+  history_saved: boolean;
+}
+
+export async function apiCoachStatus(): Promise<CoachStatus> {
+  return apiFetch<CoachStatus>("/ai/chat/status");
+}
+
+export async function apiCoachHistory(): Promise<{ role: "user" | "assistant"; content: string; timestamp: string | null }[]> {
+  return apiFetch("/ai/chat/history");
+}
+
+export async function apiClearCoachHistory(): Promise<void> {
+  await apiFetch("/ai/chat/history", { method: "DELETE" });
 }
 
 export async function apiCoachChat(message: string, history: { role: string; content: string }[]): Promise<CoachReply> {

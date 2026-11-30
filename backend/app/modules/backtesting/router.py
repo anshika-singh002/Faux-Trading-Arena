@@ -7,7 +7,7 @@ from typing import Optional
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,14 +23,14 @@ router = APIRouter()
 
 
 class BacktestRequest(BaseModel):
-    strategy_id: str
-    symbol: str
-    start_date: str
-    end_date: str
-    starting_capital: float = 1_000_000.0
-    fee_percent: float = 0.1
-    slippage_percent: float = 0.05
-    benchmark_symbol: str = "NIFTY"
+    strategy_id: str = Field(min_length=1, max_length=64)
+    symbol: str = Field(min_length=1, max_length=20)
+    start_date: str = Field(min_length=10, max_length=10)
+    end_date: str = Field(min_length=10, max_length=10)
+    starting_capital: float = Field(1_000_000.0, ge=1_000, le=1_000_000_000, allow_inf_nan=False)
+    fee_percent: float = Field(0.1, ge=0, le=5, allow_inf_nan=False)         # a fee can never be negative
+    slippage_percent: float = Field(0.05, ge=0, le=5, allow_inf_nan=False)
+    benchmark_symbol: str = Field("NIFTY", min_length=1, max_length=20)
 
 
 class BacktestOut(BaseModel):
@@ -76,6 +76,10 @@ async def run_backtest_endpoint(
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
     if end <= start:
         raise HTTPException(status_code=400, detail="End date must be after start date")
+    if start.year < 2005:
+        raise HTTPException(status_code=400, detail="Start date is too far back; use 2005 or later")
+    if start >= date.today():
+        raise HTTPException(status_code=400, detail="Start date must be in the past")
 
     symbol = payload.symbol.upper()
     if symbol not in live.STOCK_TICKERS:
@@ -93,8 +97,13 @@ async def run_backtest_endpoint(
     warmup_start = (start - timedelta(days=320)).isoformat()
     full = await live.get_history_between(symbol, warmup_start, payload.end_date)
     if full is None:
-        raise HTTPException(status_code=503, detail="Could not fetch historical prices right now")
+        raise HTTPException(
+            status_code=503,
+            detail="No price history available for this symbol and date range (it may be too recent or the data provider is unreachable)",
+        )
     bench_symbol = payload.benchmark_symbol.upper()
+    if bench_symbol not in live.STOCK_TICKERS and bench_symbol not in live.INDEX_TICKERS:
+        raise HTTPException(status_code=400, detail=f"Unsupported benchmark {bench_symbol}")
     bench_full = await live.get_history_between(bench_symbol, warmup_start, payload.end_date)
 
     try:

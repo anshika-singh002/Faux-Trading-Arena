@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Image from "next/image";
 import {
   TrendingUp, TrendingDown, Minus, Newspaper, RefreshCw,
   AlertCircle, ExternalLink, Clock, Wifi, WifiOff,
@@ -117,6 +116,8 @@ function ArticleCard({ article, featured = false }: { article: LiveArticle; feat
         overflow: "hidden",
       }}>
         {!imgErr && article.image && article.image !== "#" ? (
+          // Thumbnails come from arbitrary publisher domains, so next/image cannot be configured for them
+          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={article.image}
             alt={article.title}

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { TrendingUp, TrendingDown, ArrowRight, AlertTriangle, ShieldAlert, Shield, TrendingUp as SellIcon } from "lucide-react";
+import { TrendingUp, TrendingDown, ArrowRight, AlertTriangle, ShieldAlert, Shield } from "lucide-react";
 import { PortfolioPerformanceChart } from "@/components/charts/PortfolioChart";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import { useLiveMarket } from "@/lib/live-market";
@@ -88,7 +88,7 @@ export default function DashboardPage() {
       )}
 
       {/* ── 3 stat tiles ── */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "1rem", marginBottom: "2rem" }}>
+      <div className="layout-stats-3" style={{ gap: "1rem", marginBottom: "2rem" }}>
         {[
           {
             label: "Portfolio Value",
@@ -110,7 +110,7 @@ export default function DashboardPage() {
             positive: unrealizedPnl >= 0,
             negative: unrealizedPnl < 0,
           },
-        ].map(({ label, value, sub, neutral, positive, negative }) => (
+        ].map(({ label, value, sub, positive, negative }) => (
           <div key={label} style={{
             background: "var(--color-surface)", border: "1px solid var(--color-border)",
             borderRadius: "var(--radius-xl)", padding: "1.5rem",
@@ -137,7 +137,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Two-column layout ── */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 300px", gap: "1.5rem" }}>
+      <div className="layout-dashboard">
 
         {/* Left column */}
         <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem", minWidth: 0 }}>
@@ -171,7 +171,7 @@ export default function DashboardPage() {
                 <Link href="/market" style={{ color: "var(--color-brand)", fontSize: "0.875rem" }}>Browse market →</Link>
               </div>
             ) : (
-              <div>
+              <div style={{ overflowX: "auto" }}>
                 {/* Column headers */}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 90px 90px 90px", gap: "0.5rem", padding: "0 0.25rem 0.625rem", borderBottom: "1px solid var(--color-border-dim)" }}>
                   {["Stock", "Price", "Value", "P&L"].map((h, i) => (

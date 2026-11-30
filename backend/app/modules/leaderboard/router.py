@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, case
@@ -5,6 +7,7 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.money import D, ZERO, money
 from app.core.security import get_current_user
 from app.models.order import Transaction
 from app.models.position import Position
@@ -29,12 +32,12 @@ class LeaderboardEntry(BaseModel):
 
 @router.get("/", response_model=list[LeaderboardEntry])
 async def get_leaderboard(
-    limit: int = Query(50, le=100),
+    limit: int = Query(50, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Ranks active users by total portfolio value (cash + open positions marked
+    Ranks active users who have traded by total portfolio value (cash + open positions marked
     at live prices) against the configured starting balance. Win rate is the
     share of sells that realised a profit.
     """
@@ -43,10 +46,10 @@ async def get_leaderboard(
     )).scalars().all()
 
     positions = (await db.execute(select(Position))).scalars().all()
-    holdings_value: dict[str, float] = {}
+    holdings_value: dict[str, Decimal] = {}
     for p in positions:
-        price = get_price(p.symbol, p.avg_cost)
-        holdings_value[p.user_id] = holdings_value.get(p.user_id, 0.0) + p.quantity * price
+        price = D(get_price(p.symbol) or p.avg_cost)
+        holdings_value[p.user_id] = holdings_value.get(p.user_id, ZERO) + money(p.quantity * price)
 
     # Per-user trade stats straight from the transaction log
     sells = case((Transaction.side == "sell", 1), else_=0)
@@ -57,9 +60,11 @@ async def get_leaderboard(
     )).all()
     stats = {uid: (int(n), int(s or 0), int(w or 0)) for uid, n, s, w in stats_rows}
 
-    initial = settings.INITIAL_VIRTUAL_BALANCE
+    initial = money(settings.INITIAL_VIRTUAL_BALANCE)
+    # Only accounts that have actually traded are ranked (the viewer is always shown)
+    traders = [u for u in users if u.id in stats or u.id == current_user.id]
     ranked = sorted(
-        ((u, u.virtual_balance + holdings_value.get(u.id, 0.0)) for u in users),
+        ((u, D(u.virtual_balance) + holdings_value.get(u.id, ZERO)) for u in traders),
         key=lambda pair: pair[1],
         reverse=True,
     )[:limit]

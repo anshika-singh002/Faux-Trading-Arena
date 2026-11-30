@@ -28,8 +28,7 @@ class OrderOut(BaseModel):
     created_at: datetime
     filled_at: Optional[datetime]
 
-    class Config:
-        from_attributes = True
+    model_config = {"from_attributes": True}
 
 
 class TransactionOut(BaseModel):
@@ -44,14 +43,13 @@ class TransactionOut(BaseModel):
     realized_pnl: Optional[float]
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = {"from_attributes": True}
 
 
 @router.get("/", response_model=list[OrderOut])
 async def list_orders(
     status: Optional[str] = Query(None),
-    limit: int = Query(50, le=200),
+    limit: int = Query(50, ge=1, le=200),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -69,7 +67,7 @@ async def list_orders(
 
 @router.get("/transactions", response_model=list[TransactionOut])
 async def list_transactions(
-    limit: int = Query(50, le=200),
+    limit: int = Query(50, ge=1, le=200),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

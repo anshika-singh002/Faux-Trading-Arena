@@ -10,6 +10,7 @@ from typing import Optional
 import math
 import time
 
+from app.core.config import settings
 from app.modules.market_data import live, risk
 
 router = APIRouter()
@@ -99,11 +100,16 @@ async def get_ohlcv(
     symbol: str,
     range: str = Query("1M", pattern="^(1D|1W|1M|3M|6M|1Y|5Y)$"),
 ):
-    """Real candles from Yahoo Finance; simulated only when live data is unavailable."""
+    """Real candles from Yahoo Finance. Simulated candles only exist in offline mode (LIVE_MARKET_DATA=false)."""
+    symbol = symbol.upper()
+    if not settings.LIVE_MARKET_DATA:
+        return generate_ohlcv(symbol, range)
+    if symbol not in live.STOCK_TICKERS and symbol not in live.INDEX_TICKERS:
+        raise HTTPException(status_code=404, detail=f"Unknown symbol {symbol}")
     real = await live.get_ohlcv(symbol, range)
     if real:
         return [OHLCVPoint(**p) for p in real]
-    return generate_ohlcv(symbol.upper(), range)
+    raise HTTPException(status_code=503, detail=f"Chart data for {symbol} is unavailable right now")
 
 
 _STATIC_INDICES = [

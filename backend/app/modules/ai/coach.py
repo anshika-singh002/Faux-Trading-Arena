@@ -33,7 +33,7 @@ ALIASES: dict[str, list[str]] = {
 
 # Every other stock is matched by its ticker or full company name
 for _sym, _name in live.STOCK_NAMES.items():
-    ALIASES.setdefault(_sym, [r"" + re.escape(_sym.lower()) + r"", re.escape(_name.lower().rstrip(".")) ])
+    ALIASES.setdefault(_sym, [r"\b" + re.escape(_sym.lower()) + r"\b", re.escape(_name.lower().rstrip(".")) ])
 
 SECTORS = {
     "SBIN": "Banking", "HDFCBANK": "Banking", "ICICIBANK": "Banking", "ABCAPITAL": "NBFC",
@@ -104,7 +104,7 @@ async def _stock_brief(symbol: str, holdings: dict[str, Position]) -> tuple[str,
         sig = model1_service.predict(symbol, live.get_price(symbol) or 0.0)
         used.append("XGBoost model")
         direction = {"UP": "leans **up**", "DOWN": "leans **down**", "NEUTRAL": "has **no clear direction**"}[sig.direction]
-        source = "from today's candles" if sig.is_live else "from its stored test-set output"
+        source = "from today's candles" if sig.is_live else "unavailable right now, so no direction is shown"
         lines.append(f"- XGBoost 5-day signal ({source}): {direction} ({sig.p_up * 100:.0f}% up / {sig.p_down * 100:.0f}% down)")
     else:
         lines.append("- XGBoost signal: not available (the models were trained on 10 specific stocks)")
@@ -118,9 +118,10 @@ async def _stock_brief(symbol: str, holdings: dict[str, Position]) -> tuple[str,
 
     pos = holdings.get(symbol)
     if pos:
-        price = live.get_price(symbol, pos.avg_cost)
-        pnl = (price - pos.avg_cost) * pos.quantity
-        lines.append(f"- You hold **{pos.quantity:g} shares** at an average cost of {_inr(pos.avg_cost)}: unrealised {_inr(pnl)} ({(price / pos.avg_cost - 1) * 100:+.1f}%)")
+        avg_cost, held = float(pos.avg_cost), float(pos.quantity)
+        price = float(live.get_price(symbol) or avg_cost)
+        pnl = (price - avg_cost) * held
+        lines.append(f"- You hold **{held:g} shares** at an average cost of {_inr(avg_cost)}: unrealised {_inr(pnl)} ({(price / avg_cost - 1) * 100:+.1f}%)")
         used.append("your position")
 
     lines.append("\n_Educational information from market data and a statistical model. Not financial advice._")
@@ -135,18 +136,19 @@ def _portfolio_brief(user: User, positions: list[Position]) -> tuple[str, list[s
             ["your portfolio"],
         )
     rows, invested_value = [], 0.0
+    cash = float(user.virtual_balance)
     for p in positions:
-        price = live.get_price(p.symbol, p.avg_cost)
-        mv = p.quantity * price
+        price = float(live.get_price(p.symbol) or p.avg_cost)
+        mv = float(p.quantity) * price
         invested_value += mv
         rows.append((p, price, mv))
-    total = user.virtual_balance + invested_value
-    lines = [f"**Your portfolio is worth {_inr(total)}** ({_inr(invested_value)} invested, {user.virtual_balance / total * 100:.0f}% cash)\n"]
+    total = cash + invested_value
+    lines = [f"**Your portfolio is worth {_inr(total)}** ({_inr(invested_value)} invested, {cash / total * 100:.0f}% cash)\n"]
     sector_w: dict[str, float] = {}
     flags = []
     for p, price, mv in sorted(rows, key=lambda r: -r[2]):
         w = mv / total * 100
-        pnl_pct = (price / p.avg_cost - 1) * 100
+        pnl_pct = (price / float(p.avg_cost) - 1) * 100
         lines.append(f"- **{p.symbol}**: {w:.0f}% of portfolio, {pnl_pct:+.1f}% vs your cost")
         _sec = SECTORS.get(p.symbol) or live.STOCK_SECTORS.get(p.symbol, "Other")
         sector_w[_sec] = sector_w.get(_sec, 0) + w
@@ -157,7 +159,7 @@ def _portfolio_brief(user: User, positions: list[Position]) -> tuple[str, list[s
     for sector, w in sector_w.items():
         if w > 50:
             flags.append(f"{w:.0f}% of the portfolio is in {sector}. Consider spreading across sectors")
-    if user.virtual_balance / total > 0.7:
+    if cash / total > 0.7:
         flags.append("Most of your portfolio is idle cash, which is safe but earns nothing")
     lines.append("\n**Risk check**" if flags else "\n**Risk check**: nothing unusual. Positions look reasonably balanced.")
     lines += [f"- {f}" for f in flags]

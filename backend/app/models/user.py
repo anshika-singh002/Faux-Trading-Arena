@@ -1,8 +1,10 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Boolean, Float, DateTime, Integer, Text
+from decimal import Decimal
+from sqlalchemy import String, Boolean, DateTime, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
+from app.core.money import Money
 
 
 def utcnow():
@@ -20,7 +22,7 @@ class User(Base):
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     # Virtual account
-    virtual_balance: Mapped[float] = mapped_column(Float, nullable=False, default=100_000.0)
+    virtual_balance: Mapped[Decimal] = mapped_column(Money, nullable=False, default=100_000)
 
     # Gamification
     level: Mapped[int] = mapped_column(Integer, default=1)

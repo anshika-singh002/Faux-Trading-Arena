@@ -3,10 +3,20 @@ Tests for the trading engine.
 Run: pytest tests/ -v
 """
 import pytest
+from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from app.modules.trading.service import TradingEngine
 from app.models.user import User
 from app.models.position import Position
+
+
+@pytest.fixture(autouse=True)
+def _plain_engine(monkeypatch):
+    """Unit tests mock the session, so skip slippage and the reservation queries."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "SLIPPAGE_PERCENT", 0.0)
+    monkeypatch.setattr(TradingEngine, "reserved_cash", staticmethod(AsyncMock(return_value=0.0)))
+    monkeypatch.setattr(TradingEngine, "reserved_shares", staticmethod(AsyncMock(return_value=0.0)))
 
 
 def make_user(balance: float = 100_000.0) -> User:
@@ -33,7 +43,7 @@ async def test_buy_order_deducts_balance():
     )
 
     # 10 shares × $100 = $1000 + 0.1% fee = $1001
-    assert user.virtual_balance == pytest.approx(10_000 - 1001.0, abs=0.01)
+    assert user.virtual_balance == Decimal("8999.00")        # exact, no tolerance needed
     assert order.status == "filled"
     assert order.filled_quantity == 10
 

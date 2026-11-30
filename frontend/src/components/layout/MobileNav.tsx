@@ -17,7 +17,8 @@ export function MobileNav() {
 
   return (
     <nav
-      className="lg:hidden"
+      // `display` must come from the class: an inline display would override lg:hidden
+      className="flex lg:hidden"
       style={{
         position: "fixed",
         bottom: 0,
@@ -25,7 +26,6 @@ export function MobileNav() {
         right: 0,
         background: "var(--color-bg-elevated)",
         borderTop: "1px solid var(--color-border)",
-        display: "flex",
         zIndex: 100,
         paddingBottom: "env(safe-area-inset-bottom)",
       }}

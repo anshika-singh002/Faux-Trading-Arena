@@ -39,6 +39,8 @@ class PredictionResult:
     risk_factors: list[str]
     generated_at: str
     is_mock: bool
+    # Real model class probabilities ({"buy": .., "hold": .., "sell": ..}); None for mock output
+    probabilities: Optional[dict] = None
 
 
 @dataclass

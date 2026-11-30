@@ -6,8 +6,10 @@ from app.models.strategy import Strategy, Backtest
 from app.models.ai_model import AIInsight, AIConversation
 from app.models.notification import Notification
 from app.models.audit_log import AuditLog
+from app.models.snapshot import PortfolioSnapshot
 
 __all__ = [
+    "PortfolioSnapshot",
     "User", "Asset", "MarketPrice",
     "Order", "Transaction", "Position",
     "Strategy", "Backtest",

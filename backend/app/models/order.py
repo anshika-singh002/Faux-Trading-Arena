@@ -1,8 +1,10 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Float, DateTime, ForeignKey, Integer, CheckConstraint
+from decimal import Decimal
+from sqlalchemy import String, DateTime, ForeignKey, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
+from app.core.money import Money, Price, Quantity
 
 
 def utcnow():
@@ -30,14 +32,14 @@ class Order(Base):
     symbol: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     side: Mapped[str] = mapped_column(String(10), nullable=False)
     order_type: Mapped[str] = mapped_column(String(20), nullable=False)
-    quantity: Mapped[float] = mapped_column(Float, nullable=False)
-    filled_quantity: Mapped[float] = mapped_column(Float, default=0.0)
-    price: Mapped[float | None] = mapped_column(Float, nullable=True)       # limit price
-    stop_price: Mapped[float | None] = mapped_column(Float, nullable=True)
-    avg_fill_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    quantity: Mapped[Decimal] = mapped_column(Quantity, nullable=False)
+    filled_quantity: Mapped[Decimal] = mapped_column(Quantity, default=0)
+    price: Mapped[Decimal | None] = mapped_column(Price, nullable=True)       # limit price
+    stop_price: Mapped[Decimal | None] = mapped_column(Price, nullable=True)
+    avg_fill_price: Mapped[Decimal | None] = mapped_column(Price, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
-    estimated_total: Mapped[float] = mapped_column(Float, default=0.0)
-    estimated_fees: Mapped[float] = mapped_column(Float, default=0.0)
+    estimated_total: Mapped[Decimal] = mapped_column(Money, default=0)
+    estimated_fees: Mapped[Decimal] = mapped_column(Money, default=0)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -57,11 +59,11 @@ class Transaction(Base):
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False, index=True)
     symbol: Mapped[str] = mapped_column(String(20), nullable=False)
     side: Mapped[str] = mapped_column(String(10), nullable=False)
-    quantity: Mapped[float] = mapped_column(Float, nullable=False)
-    price: Mapped[float] = mapped_column(Float, nullable=False)
-    fees: Mapped[float] = mapped_column(Float, default=0.0)
-    total: Mapped[float] = mapped_column(Float, nullable=False)
-    realized_pnl: Mapped[float | None] = mapped_column(Float, nullable=True)
+    quantity: Mapped[Decimal] = mapped_column(Quantity, nullable=False)
+    price: Mapped[Decimal] = mapped_column(Price, nullable=False)
+    fees: Mapped[Decimal] = mapped_column(Money, default=0)
+    total: Mapped[Decimal] = mapped_column(Money, nullable=False)
+    realized_pnl: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 

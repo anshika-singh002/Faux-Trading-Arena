@@ -267,6 +267,47 @@ code, pre, .font-mono {
 .ticker-track:hover { animation-play-state: paused; }
 
 /* ============================================================
+   RESPONSIVE LAYOUTS
+   Column rules live here because inline styles cannot hold media queries.
+   ============================================================ */
+.layout-dashboard { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 1.5rem; }
+.layout-trade     { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 1.25rem; align-items: start; }
+.layout-profile   { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1.25rem; }
+.layout-advisor   { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 1.5rem; margin-bottom: 1.5rem; }
+.layout-split     { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4rem; align-items: center; }
+.layout-stats-3   { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.layout-stats-4   { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.layout-dashboard > *, .layout-trade > *, .layout-profile > *, .layout-advisor > *, .layout-split > * { min-width: 0; }
+@media (max-width: 900px) {
+  .layout-dashboard, .layout-trade, .layout-profile, .layout-advisor, .layout-split { grid-template-columns: minmax(0, 1fr); }
+  .layout-split { gap: 2.5rem; }
+}
+@media (max-width: 700px) {
+  .layout-stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .layout-stats-3 { grid-template-columns: minmax(0, 1fr); }
+}
+/* Crore-sized amounts need a full row on narrow phones */
+@media (max-width: 480px) {
+  .layout-money { grid-template-columns: minmax(0, 1fr); }
+}
+/* Wide tables scroll inside their card instead of being clipped */
+div:has(> table.data-table) { overflow-x: auto !important; }
+
+/* ============================================================
+   APP SHELL
+   ============================================================ */
+.app-main { padding: 1.5rem; }
+/* The chat fills the screen below the ticker and top bar, and above the bottom nav on small screens */
+.coach-page { height: calc(100vh - 130px); }
+@media (max-width: 1023.98px) {
+  .coach-page { height: calc(100dvh - 195px - env(safe-area-inset-bottom)); }
+}
+/* Below the lg breakpoint the fixed bottom nav is shown: keep content clear of it */
+@media (max-width: 1023.98px) {
+  .app-main { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+}
+
+/* ============================================================
    CHART AREA
    ============================================================ */
 .chart-container {

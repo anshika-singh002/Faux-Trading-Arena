@@ -1,19 +1,25 @@
 """
 Portfolio router — all P&L calculated server-side from database state.
 """
-from fastapi import APIRouter, Depends
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, func
 from pydantic import BaseModel
 from typing import Optional
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.money import D, ZERO, money
 from app.core.security import get_current_user
 from app.models.user import User
 from app.models.order import Order, Transaction
 from app.models.position import Position
+from app.models.notification import Notification
+from app.models.snapshot import PortfolioSnapshot
 from app.modules.market_data.live import get_price, STOCK_SECTORS
+from app.modules.portfolio.snapshots import record_snapshot, today_ist
 
 
 def get_sector(symbol: str) -> str:
@@ -57,21 +63,19 @@ async def get_portfolio(
     positions = result.scalars().all()
 
     pos_out = []
-    total_invested = 0.0
-    total_market_value = 0.0
-    total_unrealized_pnl = 0.0
-    total_realized_pnl = 0.0
+    total_invested = ZERO
+    total_market_value = ZERO
+    total_unrealized_pnl = ZERO
 
     for p in positions:
-        current_price = get_price(p.symbol, p.avg_cost)
-        market_value = p.quantity * current_price
+        current_price = D(get_price(p.symbol) or p.avg_cost)
+        market_value = money(p.quantity * current_price)
         unrealized_pnl = market_value - p.cost_basis
         unrealized_pnl_pct = (unrealized_pnl / p.cost_basis * 100) if p.cost_basis > 0 else 0
 
         total_invested += p.cost_basis
         total_market_value += market_value
         total_unrealized_pnl += unrealized_pnl
-        total_realized_pnl += p.realized_pnl
 
         pos_out.append(PositionOut(
             symbol=p.symbol,
@@ -86,13 +90,19 @@ async def get_portfolio(
             weight=0,  # filled below
         ))
 
-    total_value = current_user.virtual_balance + total_market_value
-    initial_balance = settings.INITIAL_VIRTUAL_BALANCE
+    # Realized P&L comes from the transaction log: closed positions are deleted, their P&L must survive
+    total_realized_pnl = D((await db.execute(
+        select(func.coalesce(func.sum(Transaction.realized_pnl), 0)).where(Transaction.user_id == current_user.id)
+    )).scalar_one())
+
+    total_value = D(current_user.virtual_balance) + total_market_value
+    initial_balance = money(settings.INITIAL_VIRTUAL_BALANCE)
+    await record_snapshot(db, current_user)
 
     # Calculate weights
     if total_value > 0:
         for p in pos_out:
-            p.weight = (p.market_value / total_value) * 100
+            p.weight = p.market_value / float(total_value) * 100
 
     total_return = total_value - initial_balance
     total_return_pct = (total_return / initial_balance) * 100
@@ -116,13 +126,43 @@ async def reset_portfolio(
 ):
     """Wipe positions, orders and transactions and restore the starting balance."""
     from app.modules.trading.locks import user_lock
+    from app.modules.auth.router import DEMO_EMAIL
+
+    if current_user.email == DEMO_EMAIL:
+        raise HTTPException(status_code=403, detail="The shared demo account cannot be reset. Create your own account to start fresh.")
 
     async with user_lock(current_user.id):
-        for model in (Position, Transaction, Order):
+        for model in (Position, Transaction, Order, Notification, PortfolioSnapshot):
             await db.execute(delete(model).where(model.user_id == current_user.id))
-        current_user.virtual_balance = settings.INITIAL_VIRTUAL_BALANCE
+        current_user.virtual_balance = money(settings.INITIAL_VIRTUAL_BALANCE)
         await db.commit()
     return {"virtual_balance": current_user.virtual_balance}
+
+
+class HistoryPoint(BaseModel):
+    date: str
+    value: float
+
+
+@router.get("/history", response_model=list[HistoryPoint])
+async def get_portfolio_history(
+    days: int = Query(90, ge=1, le=730),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Daily portfolio value, starting from the account's opening balance."""
+    await record_snapshot(db, current_user)
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    snaps = (await db.execute(
+        select(PortfolioSnapshot)
+        .where(PortfolioSnapshot.user_id == current_user.id, PortfolioSnapshot.day >= cutoff)
+        .order_by(PortfolioSnapshot.day)
+    )).scalars().all()
+    points = [HistoryPoint(date=s.day, value=round(s.total_value, 2)) for s in snaps]
+    opened = current_user.created_at.strftime("%Y-%m-%d") if current_user.created_at else today_ist()
+    if opened >= cutoff and (not points or points[0].date > opened):
+        points.insert(0, HistoryPoint(date=opened, value=settings.INITIAL_VIRTUAL_BALANCE))
+    return points
 
 
 # ── Risky stocks analysis ─────────────────────────────────────────────────────
@@ -178,20 +218,21 @@ async def get_portfolio_risk(
             sector_concentration={},
         )
 
-    # Compute total portfolio value for weight calc
-    total_market = sum(
-        p.quantity * get_price(p.symbol, p.avg_cost)
-        for p in positions
-    )
-    total_value = current_user.virtual_balance + total_market
+    # Risk analysis is statistics, not bookkeeping, so it works in floats
+    cash = float(current_user.virtual_balance)
+
+    def holding(p: Position) -> tuple[float, float]:
+        price = float(get_price(p.symbol) or p.avg_cost)
+        return price, float(p.quantity) * price
+
+    total_value = cash + sum(holding(p)[1] for p in positions)
     warnings: list[str] = []
     risky: list[RiskyPositionOut] = []
 
     # Sector concentration
     sector_weights: dict[str, float] = {}
     for p in positions:
-        price = get_price(p.symbol, p.avg_cost)
-        mv = p.quantity * price
+        _, mv = holding(p)
         weight = (mv / total_value * 100) if total_value > 0 else 0
         sector = get_sector(p.symbol)
         sector_weights[sector] = sector_weights.get(sector, 0) + weight
@@ -202,10 +243,9 @@ async def get_portfolio_risk(
 
     # Per-position checks
     for p in positions:
-        price = get_price(p.symbol, p.avg_cost)
-        mv = p.quantity * price
+        price, mv = holding(p)
         weight = (mv / total_value * 100) if total_value > 0 else 0
-        cost = p.cost_basis if p.cost_basis > 0 else p.avg_cost * p.quantity
+        cost = float(p.cost_basis if p.cost_basis > 0 else p.avg_cost * p.quantity)
         unrealized_pct = ((mv - cost) / cost * 100) if cost > 0 else 0
 
         reasons = []
@@ -254,7 +294,7 @@ async def get_portfolio_risk(
         overall = "low"
 
     # Add cash-heavy warning
-    cash_weight = (current_user.virtual_balance / total_value * 100) if total_value > 0 else 100
+    cash_weight = (cash / total_value * 100) if total_value > 0 else 100
     if cash_weight > 70 and positions:
         warnings.append(f"Portfolio is {cash_weight:.0f}% cash — consider deploying more capital")
 

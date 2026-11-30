@@ -22,7 +22,6 @@ export function PriceChange({
 }: PriceChangeProps) {
   const isPositive = percent > 0;
   const isNegative = percent < 0;
-  const isNeutral = percent === 0;
 
   const color = isPositive
     ? "var(--color-positive)"

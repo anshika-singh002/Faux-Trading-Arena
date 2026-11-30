@@ -122,7 +122,7 @@ export default function LeaderboardPage() {
                 >
                   {entry.displayName.slice(0, 2).toUpperCase()}
                 </div>
-                <div style={{ fontWeight: 700, fontSize: "0.875rem", color: "var(--color-text)", marginBottom: 2 }}>
+                <div style={{ fontWeight: 700, fontSize: "0.875rem", color: "var(--color-text)", marginBottom: 2, maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {entry.isCurrentUser ? (user?.username ?? entry.username) : entry.displayName}
                 </div>
                 <div style={{ fontFamily: "var(--font-mono)", fontSize: "1rem", fontWeight: 700, color: "var(--color-positive)" }}>
@@ -204,16 +204,16 @@ export default function LeaderboardPage() {
                     >
                       {entry.displayName.slice(0, 2).toUpperCase()}
                     </div>
-                    <div>
+                    <div style={{ minWidth: 0, maxWidth: 240 }}>
                       <div style={{ fontWeight: 600, color: "var(--color-text)", fontSize: "0.875rem", display: "flex", alignItems: "center", gap: 4 }}>
-                        {entry.isCurrentUser ? (user?.username ?? entry.username) : entry.displayName}
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.isCurrentUser ? (user?.username ?? entry.username) : entry.displayName}</span>
                         {entry.isCurrentUser && (
                           <span style={{ fontSize: "0.625rem", background: "var(--color-brand)", color: "var(--color-text-inv)", padding: "1px 5px", borderRadius: "var(--radius-full)", fontWeight: 700 }}>
                             YOU
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: "0.6875rem", color: "var(--color-text-3)" }}>@{entry.username}</div>
+                      <div style={{ fontSize: "0.6875rem", color: "var(--color-text-3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>@{entry.username}</div>
                     </div>
                   </div>
                 </td>

@@ -18,7 +18,6 @@ const TIME_RANGES: TimeRange[] = ["1D", "1W", "1M", "3M", "6M", "1Y", "5Y"];
 
 export function PriceChart({
   symbol,
-  currentPrice,
   changePercent,
   height = 320,
   showVolume = true,

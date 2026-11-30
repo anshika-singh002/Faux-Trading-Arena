@@ -27,7 +27,7 @@ async def client(tmp_path, monkeypatch):
     async with engine.begin() as conn:
         from app.models import (  # noqa: F401
             user, asset, order, position, transaction, strategy, backtest,
-            ai_model, notification, audit_log,
+            ai_model, notification, audit_log, snapshot,
         )
         await conn.run_sync(Base.metadata.create_all)
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -45,6 +45,7 @@ async def client(tmp_path, monkeypatch):
     monkeypatch.setattr(matcher, "AsyncSessionLocal", session_factory)
     monkeypatch.setattr(settings, "LIVE_MARKET_DATA", True)
     monkeypatch.setattr(settings, "INITIAL_VIRTUAL_BALANCE", 10_000_000.0)
+    monkeypatch.setattr(settings, "SLIPPAGE_PERCENT", 0.0)          # tests that need slippage set it themselves
     monkeypatch.setattr(live, "_quotes", {})
     monkeypatch.setattr(live, "_quotes_at", 0.0)
     monkeypatch.setattr(live, "_daily", {})
@@ -103,7 +104,8 @@ async def test_portfolio_value_follows_live_price(client):
     p = (await client.get("/api/v1/portfolio/", headers=h)).json()
     pos = p["positions"][0]
     assert pos["current_price"] == pytest.approx(1100.0)
-    assert pos["unrealized_pnl"] == pytest.approx(10_000.0)
+    fee = 100.0 * 1000.0 * settings.TRADING_FEE_PERCENT
+    assert pos["unrealized_pnl"] == pytest.approx(10_000.0 - fee)      # cost basis includes the buy fee
     assert p["total_return"] == pytest.approx(10_000.0 - 100.0 * 1000.0 * settings.TRADING_FEE_PERCENT)
 
 
@@ -203,20 +205,178 @@ async def test_limit_order_never_fills_on_simulated_prices(client):
     assert await matcher.match_open_orders() == 0
 
 
-async def test_limit_order_cancelled_if_no_longer_affordable(client):
+async def test_open_limit_orders_reserve_cash(client):
+    """Two limit buys that each need ~60% of the cash cannot both be accepted."""
     h = await signup(client)
     quote("SBIN", 1000.0)
-    # Two limit orders that each need ~60% of the balance: both pass the placement check,
-    # but only the first can be funded when the price hits the limit.
-    for _ in range(2):
-        r = await client.post("/api/v1/trading/order", json=order(qty=6_000, order_type="limit", price=950.0), headers=h)
-        assert r.status_code == 201
+    first = await client.post("/api/v1/trading/order", json=order(qty=6_000, order_type="limit", price=950.0), headers=h)
+    assert first.status_code == 201
+    second = await client.post("/api/v1/trading/order", json=order(qty=6_000, order_type="limit", price=950.0), headers=h)
+    assert second.status_code == 400 and "Insufficient virtual balance" in second.text
+    # the reserved cash cannot be spent by a market order either
+    market = await client.post("/api/v1/trading/order", json=order(qty=5_000), headers=h)
+    assert market.status_code == 400
     quote("SBIN", 900.0)
     await matcher.match_open_orders()
-    statuses = sorted(o["status"] for o in (await client.get("/api/v1/orders/", headers=h)).json())
-    assert statuses == ["cancelled", "filled"]
-    titles = [n["title"] for n in (await client.get("/api/v1/notifications/", headers=h)).json()]
-    assert "Order Cancelled" in titles
+    statuses = [o["status"] for o in (await client.get("/api/v1/orders/", headers=h)).json()]
+    assert statuses == ["filled"]
+
+
+async def test_open_limit_sells_reserve_shares(client):
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+    await client.post("/api/v1/trading/order", json=order(qty=10), headers=h)
+    ok = await client.post("/api/v1/trading/order", json=order(side="sell", qty=6, order_type="limit", price=1500.0), headers=h)
+    assert ok.status_code == 201
+    again = await client.post("/api/v1/trading/order", json=order(side="sell", qty=6, order_type="limit", price=1500.0), headers=h)
+    assert again.status_code == 400 and "Insufficient shares" in again.text
+    market = await client.post("/api/v1/trading/order", json=order(side="sell", qty=5), headers=h)
+    assert market.status_code == 400          # only 4 shares are free
+
+
+async def test_invalid_orders_are_rejected_cleanly(client):
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+
+    async def post(**kw):
+        return (await client.post("/api/v1/trading/order", json=order(**kw), headers=h)).status_code
+
+    assert await post(order_type="stop") == 422            # used to be a 500
+    assert await post(order_type="limit", price=-5) == 422
+    assert await post(order_type="limit", price=0) == 422
+    assert await post(order_type="limit") in (400, 422)    # limit order without a price
+    assert await post(qty=0) == 422
+    assert await post(qty=-1) == 422
+    assert await post(qty=1e-12) == 400                    # below the minimum quantity
+    assert await post(side="hold") == 422
+
+
+async def test_selling_everything_leaves_no_float_dust(client):
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+    for _ in range(3):
+        await client.post("/api/v1/trading/order", json=order(qty=0.1), headers=h)
+    r = await client.post("/api/v1/trading/order", json=order(side="sell", qty=0.3), headers=h)
+    assert r.status_code == 201
+    assert (await client.get("/api/v1/portfolio/", headers=h)).json()["positions"] == []
+
+
+async def test_realized_pnl_includes_fees_and_survives_closing_the_position(client):
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+    await client.post("/api/v1/trading/order", json=order(qty=100), headers=h)
+    await client.post("/api/v1/trading/order", json=order(side="sell", qty=100), headers=h)   # same price: only fees lost
+    p = (await client.get("/api/v1/portfolio/", headers=h)).json()
+    fees = 2 * 100 * 1000.0 * settings.TRADING_FEE_PERCENT
+    assert p["positions"] == []
+    assert p["realized_pnl"] == pytest.approx(-fees)
+    assert p["total_return"] == pytest.approx(-fees)          # realized P&L reconciles with cash actually lost
+    tx = (await client.get("/api/v1/orders/transactions", headers=h)).json()
+    assert sum(t["realized_pnl"] or 0 for t in tx) == pytest.approx(-fees)
+
+
+async def test_market_orders_apply_slippage_against_the_trader(client, monkeypatch):
+    monkeypatch.setattr(settings, "SLIPPAGE_PERCENT", 0.01)
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+    buy = (await client.post("/api/v1/trading/order", json=order(qty=1), headers=h)).json()
+    assert buy["avg_fill_price"] == pytest.approx(1010.0)
+    sell = (await client.post("/api/v1/trading/order", json=order(side="sell", qty=1), headers=h)).json()
+    assert sell["avg_fill_price"] == pytest.approx(990.0)
+
+
+async def test_portfolio_history_starts_at_opening_balance(client):
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+    await client.post("/api/v1/trading/order", json=order(qty=10), headers=h)
+    hist = (await client.get("/api/v1/portfolio/history", headers=h)).json()
+    assert hist and hist[-1]["value"] > 0
+    assert all(a["date"] <= b["date"] for a, b in zip(hist, hist[1:]))
+
+
+async def test_demo_account_cannot_be_reset_or_locked_out(client):
+    token = (await client.post("/api/v1/auth/demo")).json()["access_token"]
+    h = {"Authorization": f"Bearer {token}"}
+    assert (await client.post("/api/v1/portfolio/reset", headers=h)).status_code == 403
+    pw = await client.post("/api/v1/auth/change-password", headers=h,
+                           json={"current_password": "x", "new_password": "newpassword1"})
+    assert pw.status_code == 403
+    assert (await client.patch("/api/v1/users/me?display_name=Hacked", headers=h)).status_code == 403
+
+
+async def test_registration_validation_and_case_insensitive_email(client):
+    base = {"email": "Case@Example.com", "username": "caseuser", "display_name": "Case", "password": "password123"}
+    assert (await client.post("/api/v1/auth/register", json={**base, "password": "a"})).status_code == 422
+    assert (await client.post("/api/v1/auth/register", json={**base, "username": ""})).status_code == 422
+    assert (await client.post("/api/v1/auth/register", json={**base, "display_name": "   "})).status_code == 422
+    assert (await client.post("/api/v1/auth/register", json={**base, "display_name": "x" * 500})).status_code == 422
+    assert (await client.post("/api/v1/auth/register", json={**base, "username": "bad name!"})).status_code == 422
+    assert (await client.post("/api/v1/auth/register", json=base)).status_code == 201
+    dup = await client.post("/api/v1/auth/register", json={**base, "email": "case@example.com", "username": "other"})
+    assert dup.status_code == 400
+    dup_user = await client.post("/api/v1/auth/register", json={**base, "email": "n@example.com", "username": "CASEUSER"})
+    assert dup_user.status_code == 400
+    login = await client.post("/api/v1/auth/login", json={"email": "CASE@example.com", "password": "password123"})
+    assert login.status_code == 200
+
+
+async def test_logout_revokes_the_token(client):
+    token = (await client.post("/api/v1/auth/register", json={
+        "email": "lo@example.com", "username": "logout1", "display_name": "L", "password": "password123"})).json()["access_token"]
+    h = {"Authorization": f"Bearer {token}"}
+    assert (await client.get("/api/v1/users/me", headers=h)).status_code == 200
+    assert (await client.post("/api/v1/auth/logout", headers=h)).status_code == 200
+    assert (await client.get("/api/v1/users/me", headers=h)).status_code == 401
+
+
+async def test_auth_rate_limit(client, monkeypatch):
+    from app.core import ratelimit
+    ratelimit._hits.clear()
+    monkeypatch.setattr(settings, "RATE_LIMIT_AUTH_PER_MINUTE", 3)
+    codes = [(await client.post("/api/v1/auth/login", json={"email": "no@example.com", "password": "x"})).status_code
+             for _ in range(5)]
+    assert codes[:3] == [401, 401, 401] and codes[3:] == [429, 429]
+    ratelimit._hits.clear()
+
+
+async def test_chart_data_for_unknown_symbol_is_404_not_fake_candles(client):
+    assert (await client.get("/api/v1/market/ohlcv/ZZZZ?range=1M")).status_code == 404
+
+
+async def test_assets_endpoints_use_the_live_universe(client):
+    listing = (await client.get("/api/v1/assets/")).json()
+    assert any(a["symbol"] == "TCS" for a in listing)
+    assert (await client.get("/api/v1/assets/TCS")).json()["name"]
+    assert (await client.get("/api/v1/assets/ZZZ")).status_code == 404
+    assert (await client.get("/api/v1/assets/?q=infos")).json()[0]["symbol"] == "INFY"
+
+
+async def test_leaderboard_skips_accounts_that_never_traded(client):
+    trader, _idle = await signup(client, "active"), await signup(client, "idle")
+    quote("SBIN", 1000.0)
+    await client.post("/api/v1/trading/order", json=order(qty=10), headers=trader)
+    rows = (await client.get("/api/v1/leaderboard/", headers=trader)).json()
+    assert len(rows) == 1 and rows[0]["is_current_user"]
+
+
+async def test_portfolio_reset_clears_notifications_and_history(client):
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+    await client.post("/api/v1/trading/order", json=order(qty=10), headers=h)
+    assert (await client.post("/api/v1/portfolio/reset", headers=h)).status_code == 200
+    assert (await client.get("/api/v1/notifications/", headers=h)).json() == []
+    assert (await client.get("/api/v1/portfolio/", headers=h)).json()["positions"] == []
+
+
+async def test_backtest_rejects_bad_inputs_and_strategy_rules(client):
+    h = await signup(client)
+    bad_rule = await client.post("/api/v1/strategies/", headers=h, json={"name": "x", "rules": [{"foo": 1}]})
+    assert bad_rule.status_code == 422
+    sid = (await client.post("/api/v1/strategies/", headers=h, json={"name": "ok", "rules": []})).json()["id"]
+    base = {"strategy_id": sid, "symbol": "TCS", "start_date": "2025-01-01", "end_date": "2025-12-01"}
+    for override in ({"starting_capital": 0}, {"fee_percent": -50}, {"slippage_percent": -1}, {"benchmark_symbol": "ZZZ"}):
+        r = await client.post("/api/v1/backtesting/", headers=h, json={**base, **override})
+        assert r.status_code in (400, 422), (override, r.status_code)
 
 
 async def test_cancel_open_limit_order(client):
@@ -435,3 +595,56 @@ async def test_change_password_flow(client):
     assert ok.status_code == 200
     assert (await client.post("/api/v1/auth/login", json={"email": "pw@example.com", "password": "newpassword1"})).status_code == 200
     assert (await client.post("/api/v1/auth/login", json={"email": "pw@example.com", "password": "oldpassword1"})).status_code == 401
+
+
+async def test_risk_forecast_and_performance_endpoints(client):
+    h = await signup(client)
+    perf = (await client.get("/api/v1/ai/model-performance", headers=h)).json()
+    assert perf["model3"]["auc"] > 0.62 and perf["model1"]["accuracy"] is not None
+    assert (await client.get("/api/v1/ai/risk-forecast/ZZZ", headers=h)).status_code == 404
+    assert (await client.get("/api/v1/ai/risk-forecast/TCS", headers=h)).status_code == 503   # no candles in tests
+    assert (await client.get("/api/v1/ai/risk-forecast", headers=h)).json() == []
+    assert (await client.get("/api/v1/ai/risk-forecast")).status_code in (401, 403)
+
+
+async def test_money_reconciles_to_the_paisa_after_many_awkward_trades(client):
+    from decimal import Decimal
+    h = await signup(client)
+    prices = [1000.35, 999.95, 1013.05, 987.65, 1001.15, 995.55, 1007.85, 1002.45]
+    for i, px in enumerate(prices * 3):
+        quote("SBIN", px)
+        side, qty = ("sell", 0.3333) if i % 3 == 2 else ("buy", 0.7777 + i % 4)
+        r = await client.post("/api/v1/trading/order", json=order(side=side, qty=qty), headers=h)
+        assert r.status_code == 201, r.text
+
+    def check(p):
+        cash, invested, realized = (Decimal(str(p[k])) for k in ("cash", "invested", "realized_pnl"))
+        assert cash + invested - realized == Decimal("10000000.00")       # exact, not approximately
+        return cash
+
+    check((await client.get("/api/v1/portfolio/", headers=h)).json())
+    held = (await client.get("/api/v1/portfolio/", headers=h)).json()["positions"][0]["quantity"]
+    await client.post("/api/v1/trading/order", json=order(side="sell", qty=held), headers=h)
+    p = (await client.get("/api/v1/portfolio/", headers=h)).json()
+    assert p["positions"] == [] and p["invested"] == 0
+    check(p)
+    tx = (await client.get("/api/v1/orders/transactions?limit=200", headers=h)).json()
+    assert sum(Decimal(str(t["realized_pnl"])) for t in tx if t["realized_pnl"] is not None) == Decimal(str(p["realized_pnl"]))
+
+
+async def test_reserved_cash_is_counted_in_rupees(client):
+    """The remainder of the balance stays spendable while a limit buy is open."""
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+    await client.post("/api/v1/trading/order", json=order(qty=6_000, order_type="limit", price=950.0), headers=h)
+    r = await client.post("/api/v1/trading/order", json=order(qty=4_000), headers=h)   # 4,004,000 of 4,294,300 free
+    assert r.status_code == 201, r.text
+
+
+async def test_limit_order_triggers_when_the_quote_equals_the_limit(client):
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+    await client.post("/api/v1/trading/order", json=order(qty=10), headers=h)
+    await client.post("/api/v1/trading/order", json=order(side="sell", qty=10, order_type="limit", price=1100.2), headers=h)
+    quote("SBIN", 1100.2)       # 1100.2 as a float is not exactly Decimal("1100.2")
+    assert await matcher.match_open_orders() == 1

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useAuthStore } from "@/lib/auth-store";
 import {
   BookOpen, CheckCircle, Lock, Play, ArrowRight,
   TrendingUp, Shield, BarChart2, Lightbulb, Star,
@@ -18,10 +19,10 @@ const MODULES = [
     tagline: "What is a stock? How do markets work?",
     duration: "~20 min",
     lessons: [
-      { id: "l1", title: "What is a stock?",           done: true,  duration: "3 min", emoji: "📈" },
-      { id: "l2", title: "How stock exchanges work",   done: true,  duration: "3 min", emoji: "🏦" },
-      { id: "l3", title: "Reading a price quote",      done: true,  duration: "2 min", emoji: "🔢" },
-      { id: "l4", title: "Market vs limit orders",     done: true,  duration: "4 min", emoji: "📋" },
+      { id: "l1", title: "What is a stock?",           done: false, duration: "3 min", emoji: "📈" },
+      { id: "l2", title: "How stock exchanges work",   done: false, duration: "3 min", emoji: "🏦" },
+      { id: "l3", title: "Reading a price quote",      done: false, duration: "2 min", emoji: "🔢" },
+      { id: "l4", title: "Market vs limit orders",     done: false, duration: "4 min", emoji: "📋" },
       { id: "l5", title: "What moves stock prices?",   done: false, duration: "4 min", emoji: "🌊" },
       { id: "l6", title: "Market indices explained",   done: false, duration: "4 min", emoji: "📊" },
     ],
@@ -34,7 +35,7 @@ const MODULES = [
     tagline: "Understand price charts and patterns",
     duration: "~30 min",
     lessons: [
-      { id: "l7",  title: "Candlestick charts",        done: true,  duration: "5 min", emoji: "🕯️" },
+      { id: "l7",  title: "Candlestick charts",        done: false, duration: "5 min", emoji: "🕯️" },
       { id: "l8",  title: "Support & resistance",      done: false, duration: "5 min", emoji: "📐" },
       { id: "l9",  title: "Moving averages (SMA/EMA)", done: false, duration: "6 min", emoji: "📉" },
       { id: "l10", title: "RSI — momentum indicator",  done: false, duration: "5 min", emoji: "⚡" },
@@ -103,7 +104,7 @@ const LESSON_CONTENT: Record<string, { title: string; body: string[] }> = {
       "Companies sell shares to raise money for growth. In return, you get to benefit if the company grows in value.",
       "If you own shares in a company that doubles in value, your shares are worth double too. That's the upside.",
       "The downside? If the company performs badly, the share price drops and your investment loses value.",
-      "💡 In Faux Trading, you can buy shares of 20 real companies using virtual rupees — zero real money at risk.",
+      "💡 In Faux Trading, you can buy shares of 51 real companies using virtual rupees — zero real money at risk.",
     ],
   },
   l4: {
@@ -132,12 +133,10 @@ const LESSON_CONTENT: Record<string, { title: string; body: string[] }> = {
 
 function LessonModal({
   lesson,
-  moduleColor,
   onClose,
   onComplete,
 }: {
   lesson: typeof MODULES[0]["lessons"][0];
-  moduleColor: string;
   onClose: () => void;
   onComplete: () => void;
 }) {
@@ -260,7 +259,22 @@ function LessonModal({
 // ─── Main page ──────────────────────────────────────────────
 
 export default function LearnPage() {
-  const [modules, setModules] = useState(MODULES);
+  // Progress is stored in this browser, separately for each account
+  const userId = useAuthStore((state) => state.user?.id);
+  const storageKey = `faux-learn-${userId ?? "guest"}`;
+  const [doneIds, setDoneIds] = useState<string[]>([]);
+  useEffect(() => {
+    const id = setTimeout(() => {
+      try {
+        const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+        setDoneIds(Array.isArray(saved) ? saved.filter((x): x is string => typeof x === "string") : []);
+      } catch {
+        setDoneIds([]);          // storage blocked or damaged: start from zero
+      }
+    }, 0);
+    return () => clearTimeout(id);
+  }, [storageKey]);
+  const modules = MODULES.map((m) => ({ ...m, lessons: m.lessons.map((l) => ({ ...l, done: doneIds.includes(l.id) })) }));
   const [openLesson, setOpenLesson] = useState<{
     lesson: typeof MODULES[0]["lessons"][0];
     moduleId: string;
@@ -272,12 +286,10 @@ export default function LearnPage() {
   const doneLessons  = modules.reduce((a, m) => a + m.lessons.filter(l => l.done).length, 0);
   const pct = Math.round((doneLessons / totalLessons) * 100);
 
-  function markDone(moduleId: string, lessonId: string) {
-    setModules(prev => prev.map(m =>
-      m.id === moduleId
-        ? { ...m, lessons: m.lessons.map(l => l.id === lessonId ? { ...l, done: true } : l) }
-        : m
-    ));
+  function markDone(lessonId: string) {
+    const next = doneIds.includes(lessonId) ? doneIds : [...doneIds, lessonId];
+    setDoneIds(next);
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* kept for this visit only */ }
   }
 
   // Find next undone lesson for "Continue" button
@@ -285,7 +297,7 @@ export default function LearnPage() {
     for (const m of modules) {
       if (m.locked) continue;
       for (const l of m.lessons) {
-        if (!l.done) return { lesson: l, module: m };
+        if (!l.done && LESSON_CONTENT[l.id]) return { lesson: l, module: m };   // only lessons that are written
       }
     }
     return null;
@@ -356,7 +368,7 @@ export default function LearnPage() {
               ? "🎉 All done! You're ready to trade with confidence."
               : nextLesson
               ? `Up next: ${nextLesson.lesson.title}`
-              : "Keep going!"}
+              : "You have finished every lesson that is ready. More are coming."}
           </div>
         </div>
 
@@ -425,7 +437,7 @@ export default function LearnPage() {
                       {mod.title}
                     </span>
                     {mod.locked && (
-                      <span className="badge badge-neutral" style={{ fontSize: "0.625rem" }}>LOCKED</span>
+                      <span className="badge badge-neutral" style={{ fontSize: "0.625rem" }}>COMING SOON</span>
                     )}
                     {isComplete && (
                       <span className="badge badge-positive" style={{ fontSize: "0.625rem" }}>DONE</span>
@@ -569,9 +581,8 @@ export default function LearnPage() {
       {openLesson && (
         <LessonModal
           lesson={openLesson.lesson}
-          moduleColor={openLesson.color}
           onClose={() => setOpenLesson(null)}
-          onComplete={() => markDone(openLesson.moduleId, openLesson.lesson.id)}
+          onComplete={() => markDone(openLesson.lesson.id)}
         />
       )}
     </div>

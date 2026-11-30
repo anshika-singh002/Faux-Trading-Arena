@@ -3,9 +3,10 @@
 import { useState, useRef, useEffect } from "react";
 import {
   Send, Zap, RefreshCw, BookOpen, BarChart2,
-  TrendingUp, AlertTriangle, Briefcase, MessageSquare
+  TrendingUp, AlertTriangle, Briefcase
 } from "lucide-react";
-import { apiCoachChat } from "@/lib/api";
+import { ChatMarkdown } from "@/components/ui/ChatMarkdown";
+import { apiCoachChat, apiCoachStatus, apiCoachHistory, apiClearCoachHistory, type CoachStatus } from "@/lib/api";
 import type { CoachMessage } from "@/lib/types";
 
 // Suggested prompts
@@ -20,36 +21,6 @@ const SUGGESTIONS = [
 
 function MessageBubble({ message }: { message: CoachMessage }) {
   const isUser = message.role === "user";
-
-  // Simple markdown-like formatting
-  const formatContent = (text: string) => {
-    return text.split("\n").map((line, i) => {
-      if (line.startsWith("**") && line.endsWith("**")) {
-        return <strong key={i} style={{ color: "var(--color-text)" }}>{line.slice(2, -2)}</strong>;
-      }
-      if (line.startsWith("- ")) {
-        return (
-          <div key={i} style={{ display: "flex", gap: 8, marginBottom: 2 }}>
-            <span style={{ color: "var(--color-brand)", flexShrink: 0 }}>•</span>
-            <span dangerouslySetInnerHTML={{ __html: line.slice(2).replace(/\*\*(.+?)\*\*/g, "<strong style='color:var(--color-text)'>$1</strong>").replace(/`(.+?)`/g, "<code style='font-family:monospace;background:var(--color-surface-2);padding:1px 4px;border-radius:3px;font-size:0.85em'>$1</code>") }} />
-          </div>
-        );
-      }
-      if (line === "") return <div key={i} style={{ height: 6 }} />;
-
-      // Bold inline
-      const parts = line.split(/\*\*(.+?)\*\*/g);
-      return (
-        <div key={i} style={{ marginBottom: 2 }}>
-          {parts.map((part, j) =>
-            j % 2 === 1
-              ? <strong key={j} style={{ color: "var(--color-text)" }}>{part}</strong>
-              : <span key={j} dangerouslySetInnerHTML={{ __html: part.replace(/`(.+?)`/g, "<code style='font-family:monospace;background:var(--color-surface-2);padding:1px 4px;border-radius:3px;font-size:0.85em'>$1</code>").replace(/_(.+?)_/g, "<em>$1</em>") }} />
-          )}
-        </div>
-      );
-    });
-  };
 
   return (
     <div
@@ -92,9 +63,9 @@ function MessageBubble({ message }: { message: CoachMessage }) {
         }}
       >
         {isUser ? (
-          <div style={{ color: "var(--color-text-inv)" }}>{message.content}</div>
+          <div style={{ color: "var(--color-text-inv)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.content}</div>
         ) : (
-          <div>{formatContent(message.content)}</div>
+          <ChatMarkdown text={message.content} />
         )}
         <div style={{
           fontSize: "0.625rem",
@@ -112,7 +83,7 @@ const WELCOME = (): CoachMessage => ({
   id: "welcome",
   role: "assistant",
   content:
-    "Hi! I'm your trading coach. Ask about a stock (e.g. **How is TCS looking?**), your portfolio (**How is my portfolio?**), the market (**How is the market today?**), or a concept like RSI or the Sharpe ratio.\n\nStock, portfolio and market answers use live prices, your real holdings, and the XGBoost model.",
+    "Hi! I'm your trading coach. Ask about a stock (e.g. **How is TCS looking?**), your portfolio (**How is my portfolio?**), the market (**How is the market today?**), or any trading concept.\n\nAnswers about stocks, your portfolio and the market use live data. This is education, not investment advice.",
   timestamp: new Date().toISOString(),
 });
 
@@ -121,7 +92,37 @@ export default function CoachPage() {
   const [sources, setSources] = useState<string[]>([]);
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
+  const [status, setStatus] = useState<CoachStatus | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;     // effects run twice in development: only the live run may add the history
+    apiCoachStatus().then((s) => { if (!cancelled) setStatus(s); }).catch(() => {});
+    apiCoachHistory()
+      .then((saved) => {
+        if (cancelled || saved.length === 0) return;
+        const restored: CoachMessage[] = saved.map((m, i) => ({
+          id: `h${i}`, role: m.role, content: m.content, timestamp: m.timestamp ?? new Date().toISOString(),
+        }));
+        // keep anything typed while the history was loading
+        setMessages((prev) => [prev[0], ...restored, ...prev.slice(1)]);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  async function resetConversation() {
+    try {
+      await apiClearCoachHistory();
+      setMessages([WELCOME()]);
+      setSources([]);
+    } catch (err) {
+      setMessages((prev) => [...prev, {
+        id: `e${Date.now()}`, role: "assistant", timestamp: new Date().toISOString(),
+        content: `The conversation could not be cleared: ${err instanceof Error ? err.message : "unknown error"}`,
+      }]);
+    }
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -138,7 +139,7 @@ export default function CoachPage() {
       timestamp: new Date().toISOString(),
     };
 
-    const history = messages.filter((m) => m.id !== "welcome").map((m) => ({ role: m.role, content: m.content }));
+    const history = messages.filter((m) => m.id !== "welcome").slice(-20).map((m) => ({ role: m.role, content: m.content }));
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setIsTyping(true);
@@ -149,7 +150,7 @@ export default function CoachPage() {
       reply = r.content;
       setSources(r.is_mock ? [] : r.context_used);
     } catch (err) {
-      reply = `Sorry, I couldn't reach the server (${err instanceof Error ? err.message : "unknown error"}). Please try again.`;
+      reply = `Sorry, that didn't work: ${err instanceof Error ? err.message : "unknown error"}`;
       setSources([]);
     }
     setIsTyping(false);
@@ -162,15 +163,23 @@ export default function CoachPage() {
   }
 
   return (
-    <div style={{ maxWidth: 900, margin: "0 auto", height: "calc(100vh - 130px)", display: "flex", flexDirection: "column" }}>
+    <div className="coach-page" style={{ maxWidth: 900, margin: "0 auto", display: "flex", flexDirection: "column" }}>
       {/* Header */}
       <div style={{ marginBottom: "1rem" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.25rem" }}>
           <Zap size={18} style={{ color: "var(--color-brand)" }} />
           <h1 style={{ fontSize: "1.25rem" }}>AI Trading Coach</h1>
           <span style={{ fontSize: "0.625rem", background: "var(--color-surface-2)", color: "var(--color-text-3)", padding: "2px 6px", borderRadius: 3, marginLeft: 4 }}>
-            {sources.length > 0 ? `LIVE: ${sources.join(" · ")}` : "LIVE DATA + EDUCATION"}
+            {sources.length > 0 ? `USED: ${sources.join(" · ")}` : status?.ai_enabled ? `AI CHAT · ${status.provider?.toUpperCase()}` : "BASIC MODE"}
           </span>
+          <button
+            onClick={resetConversation}
+            disabled={isTyping}
+            className="md:hidden"
+            style={{ marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "var(--color-text-3)", fontSize: "0.75rem" }}
+          >
+            Clear chat
+          </button>
         </div>
         <p style={{ fontSize: "0.8125rem", color: "var(--color-text-3)", margin: 0 }}>
           Ask about trading concepts, your portfolio, strategies, or technical indicators.
@@ -242,6 +251,7 @@ export default function CoachPage() {
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              maxLength={2000}
               onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), sendMessage())}
               placeholder="Ask about indicators, strategies, your portfolio…"
               style={{
@@ -279,7 +289,7 @@ export default function CoachPage() {
         </div>
 
         {/* Sidebar — suggestions */}
-        <div style={{ width: 220, flexShrink: 0, display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+        <div className="hidden md:flex" style={{ width: 220, flexShrink: 0, flexDirection: "column", gap: "0.75rem", overflowY: "auto" }}>
           <div className="surface" style={{ borderRadius: "var(--radius-lg)", padding: "1rem" }}>
             <div style={{ fontSize: "0.75rem", color: "var(--color-text-3)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "0.625rem" }}>
               Quick Questions
@@ -321,10 +331,21 @@ export default function CoachPage() {
               Context
             </div>
             <div style={{ fontSize: "0.75rem", color: "var(--color-text-2)", lineHeight: 1.6 }}>
-              The coach has context about your portfolio, recent trades, and any selected strategy.
+              {status === null
+                ? "Checking the coach…"
+                : status.ai_enabled
+                  ? `AI chat (${status.model}). It can look up live prices, the market, your holdings and recent trades. It cannot place orders.`
+                  : "Basic mode: answers about stocks, your portfolio and the market, plus short lessons. Add a Groq or Gemini key to the backend for full chat."}
+              {status && !status.history_saved && " Demo account: this chat is not saved."}
             </div>
+            {status?.ai_enabled && (
+              <div style={{ fontSize: "0.6875rem", color: "var(--color-text-3)", lineHeight: 1.5, marginTop: "0.5rem" }}>
+                Your messages, and the portfolio details the coach looks up, are sent to {status.provider === "Gemini" ? "Google. On the free tier Google may use them and people may review them" : "Groq. Groq says it does not train on them, and may keep logs for up to 30 days to fix faults or investigate abuse"}, so don&apos;t share personal information.
+              </div>
+            )}
             <button
-              onClick={() => setMessages([WELCOME()])}
+              onClick={resetConversation}
+              disabled={isTyping}
               style={{ display: "flex", alignItems: "center", gap: 4, marginTop: "0.625rem", background: "none", border: "none", cursor: "pointer", color: "var(--color-text-3)", fontSize: "0.75rem" }}
             >
               <RefreshCw size={11} /> Reset conversation
@@ -343,7 +364,7 @@ export default function CoachPage() {
             }}
           >
             <AlertTriangle size={11} style={{ marginBottom: 2, display: "inline", marginRight: 4 }} />
-            Answers use live market data and a statistical model. Educational only, not investment advice.
+            AI answers can be wrong. Check important facts. Educational only, not investment advice.
           </div>
         </div>
       </div>

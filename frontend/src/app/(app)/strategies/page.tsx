@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  Plus, TrendingUp, TrendingDown, ChevronDown,
+  Plus,
   Trash2, FlaskConical
 } from "lucide-react";
 import Link from "next/link";

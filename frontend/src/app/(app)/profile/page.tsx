@@ -80,14 +80,14 @@ export default function ProfilePage() {
     { icon: "\ud83c\udfaf", name: "First Trade",  desc: "Placed your first trade", done: (me?.total_trades ?? 0) > 0 },
     { icon: "\ud83d\udcb0", name: "First Profit", desc: "Realized a gain",         done: (me?.win_rate ?? 0) > 0 },
     { icon: "\ud83d\udcca", name: "Strategist",   desc: "Created a strategy",      done: strategyCount > 0 },
-    { icon: "\ud83c\udfc6", name: "Top 10",       desc: "Reached the top 10",      done: !!me && me.rank <= 10 },
+    { icon: "\ud83c\udfc6", name: "Top 10",       desc: "Reached the top 10",      done: !!me && me.rank <= 10 && me.total_trades > 0 },
   ];
 
   return (
     <div style={{ maxWidth: 800, margin: "0 auto" }}>
       <h1 style={{ fontSize: "1.25rem", marginBottom: "1.5rem" }}>Profile</h1>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: "1.25rem" }}>
+      <div className="layout-profile">
         {/* Left: Avatar + stats */}
         <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
           <div className="surface" style={{ borderRadius: "var(--radius-lg)", padding: "1.5rem", textAlign: "center" }}>
@@ -188,6 +188,7 @@ export default function ProfilePage() {
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Your display name"
+                  maxLength={50}
                 />
               </div>
               <div>

@@ -1,0 +1,47 @@
+{
+  "model_type": "XGBoost volatility-regime classifier (pooled, regularised)",
+  "task": "P(realised volatility over the next 10 trading days > trailing 20-day volatility)",
+  "horizon_trading_days": 10,
+  "company_codes": {
+    "SBI": 0,
+    "Reliance": 1,
+    "HDFC Bank": 2,
+    "Aditya Birla Capital": 3,
+    "ICICI Bank": 4,
+    "Infosys": 5,
+    "TCS": 6,
+    "ITC": 7,
+    "Larsen & Toubro": 8,
+    "Bharti Airtel": 9
+  },
+  "n_features": 57,
+  "training_start": "2012-01-01",
+  "training_end": "2026-11-13",
+  "evaluation_protocol": "time split: train<=2023, validation 2024, test 2025+ (held out)",
+  "trained_at": "2026-11-30T11:10:08.851593+00:00",
+  "base_rate": 0.4456,
+  "rising_threshold": 0.5456,
+  "falling_threshold": 0.3456,
+  "metrics": {
+    "test_samples": 4630,
+    "test_start": "2025-01-01",
+    "test_end": "2026-11-13",
+    "test_accuracy": 0.6566,
+    "test_auc": 0.7097,
+    "test_logloss": 0.6239,
+    "baseline_accuracy_majority_class": 0.5192,
+    "naive_single_feature_auc": 0.6739,
+    "train_rise_rate": 0.4456,
+    "best_n_estimators": 564,
+    "rise_rate_when_top_quintile": 0.7127,
+    "rise_rate_when_bottom_quintile": 0.1911,
+    "walk_forward_auc": {
+      "2021": 0.7415,
+      "2022": 0.7261,
+      "2023": 0.7382,
+      "2024": 0.7838,
+      "2025": 0.7051
+    },
+    "walk_forward_mean_auc": 0.7389
+  }
+}

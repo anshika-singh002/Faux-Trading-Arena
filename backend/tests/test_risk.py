@@ -15,6 +15,7 @@ def _frame(prices):
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
+    monkeypatch.setattr(live.settings, "LIVE_MARKET_DATA", True)
     monkeypatch.setattr(live, "_daily", {})
     monkeypatch.setattr(live, "get_live_quote", lambda s: None)
 
