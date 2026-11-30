@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, ReferenceLine,
+  ResponsiveContainer,
 } from "recharts";
-import { FlaskConical, Play, TrendingUp, TrendingDown, ArrowRight } from "lucide-react";
+import { FlaskConical, Play } from "lucide-react";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import { useAssets } from "@/lib/assets";
 import { apiListStrategies, apiRunBacktest, type StrategyRow, type BacktestApiResult } from "@/lib/api";

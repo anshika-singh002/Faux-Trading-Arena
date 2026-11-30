@@ -41,11 +41,8 @@ async def get_db():
             raise
 
 
-async def create_tables():
-    async with engine.begin() as conn:
-        from app.models import (  # noqa: F401
-            user, asset, order, position,
-            transaction, strategy, backtest,
-            ai_model, notification, audit_log,
-        )
-        await conn.run_sync(Base.metadata.create_all)
+async def migrate_database():
+    """Bring the database schema up to date (see app/core/migrations.py)."""
+    from app.core.migrations import run_migrations
+
+    await run_migrations(engine)

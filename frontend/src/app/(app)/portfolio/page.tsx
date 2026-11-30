@@ -93,7 +93,7 @@ export default function PortfolioPage() {
       )}
 
       {/* Summary strip — single row of 4 numbers */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "1px", background: "var(--color-border)", borderRadius: "var(--radius-xl)", overflow: "hidden", marginBottom: "1.75rem" }}>
+      <div className="layout-stats-4 layout-money" style={{ gap: "1px",background: "var(--color-border)", borderRadius: "var(--radius-xl)", overflow: "hidden", marginBottom: "1.75rem" }}>
         {[
           { label: "Total Value",   value: totalValue,      color: "var(--color-text)",     neutral: true },
           { label: "Total Return",  value: totalReturn,     color: totalReturn >= 0 ? "var(--color-positive)" : "var(--color-negative)", sign: true },

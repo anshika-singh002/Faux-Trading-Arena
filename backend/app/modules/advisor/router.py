@@ -32,7 +32,8 @@ class ProfilesResponse(BaseModel):
 
 
 class RecommendRequest(BaseModel):
-    amount: float = Field(..., ge=MIN_AMOUNT, description=f"Investment amount in rupees (min ₹{int(MIN_AMOUNT):,})")
+    amount: float = Field(..., ge=MIN_AMOUNT, le=1_000_000_000_000, allow_inf_nan=False,
+                          description=f"Investment amount in rupees (min ₹{int(MIN_AMOUNT):,})")
     risk: str = Field(..., description="Risk profile: conservative | balanced | aggressive")
 
 
@@ -151,20 +152,20 @@ async def create_advisor_notification(
 
     try:
         result = recommend(amount=payload.amount, risk=risk_key)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except PriceDataUnavailable as e:
         raise HTTPException(status_code=503, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
     # Build a compact summary message
-    top3 = result.allocations[:3] if result.allocations else []
-    top_str = ", ".join(f"{a.symbol} ({a.weight_pct:.0f}%)" for a in top3)
+    top3 = result["allocations"][:3]
+    top_str = ", ".join(f"{a['symbol']} ({a['weight_pct']:.0f}%)" for a in top3)
     profile_label = PROFILES[risk_key].label
     message = (
         f"{profile_label} portfolio recommendation for ₹{int(payload.amount):,}: "
         f"Top picks — {top_str}. "
-        f"Expected return: {result.portfolio.expected_return_pct:.1f}%, "
-        f"Volatility: {result.portfolio.volatility_pct:.1f}%."
+        f"Expected return: {result['portfolio']['expected_return_pct']:.1f}%, "
+        f"Volatility: {result['portfolio']['volatility_pct']:.1f}%."
     )
 
     notif = Notification(

@@ -59,7 +59,6 @@ export default function LoginPage() {
         background: "var(--color-bg-elevated)",
         borderRight: "1px solid var(--color-border)",
         padding: "3rem 2rem",
-        display: "flex",
         flexDirection: "column",
         justifyContent: "space-between",
       }} className="hidden lg:flex">

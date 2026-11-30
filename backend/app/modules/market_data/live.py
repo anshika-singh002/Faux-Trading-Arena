@@ -99,8 +99,8 @@ def _fetch_quotes_blocking() -> dict[str, dict]:
         series = closes[ticker].dropna()
         if len(series) == 0:
             continue
-        price = float(series.iloc[-1])
-        prev = float(series.iloc[-2]) if len(series) > 1 else price
+        price = round(float(series.iloc[-1]), 2)     # Yahoo floats carry binary noise; quote to the paisa
+        prev = round(float(series.iloc[-2]), 2) if len(series) > 1 else price
         out[symbol] = {
             "price": price, "previous_close": prev,
             "date": str(series.index[-1].date()),   # trading day of the latest price
@@ -138,8 +138,8 @@ def _fetch_one_blocking(symbol: str) -> Optional[dict]:
     series = close.dropna()
     if len(series) == 0:
         return None
-    price = float(series.iloc[-1])
-    prev = float(series.iloc[-2]) if len(series) > 1 else price
+    price = round(float(series.iloc[-1]), 2)
+    prev = round(float(series.iloc[-2]), 2) if len(series) > 1 else price
     return {"price": price, "previous_close": prev,
             "date": str(series.index[-1].date()), "fetched_at": time.time()}
 

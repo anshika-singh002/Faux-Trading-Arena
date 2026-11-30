@@ -2,6 +2,12 @@ import sys
 import os
 import pytest
 
+# Tests register many users from one client; switch the per-IP auth rate limit off (set before app import)
+os.environ.setdefault("RATE_LIMIT_AUTH_PER_MINUTE", "0")
+# Tests must never use a real key from the developer's .env (environment variables win over .env)
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["GROQ_API_KEY"] = ""
+
 # Add backend root to path so `app` is importable from tests/
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

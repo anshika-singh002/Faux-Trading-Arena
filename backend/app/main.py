@@ -3,15 +3,19 @@ Faux Trading — FastAPI Backend
 Modular monolith. Each domain is a separate router/module.
 """
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import asyncio
+import logging
 
 from app.core.config import settings
+from app.core.security import secret_key_is_weak
 from app.modules.market_data import live as live_market
 from app.modules.trading import matcher as order_matcher
-from app.core.database import create_tables
+from app.core.database import migrate_database
 
 # Routers
 from app.modules.auth.router import router as auth_router
@@ -29,10 +33,18 @@ from app.modules.notifications.router import router as notifications_router
 from app.modules.advisor.router import router as advisor_router
 
 
+logger = logging.getLogger("faux.startup")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
-    await create_tables()
+    if secret_key_is_weak():
+        logger.warning(
+            "SECRET_KEY is a known default or too short: anyone can forge login tokens. "
+            "Set a long random SECRET_KEY (openssl rand -hex 32) before exposing this server."
+        )
+    await migrate_database()
     tasks = []
     if settings.LIVE_MARKET_DATA:
         tasks.append(asyncio.create_task(live_market.refresh_loop()))
@@ -49,6 +61,16 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    """422 with the field and message only. The submitted value is not echoed back."""
+    return JSONResponse(status_code=422, content={"detail": [
+        {"type": e.get("type"), "loc": [x if isinstance(x, int) else str(x) for x in e.get("loc", ())],
+         "msg": str(e.get("msg", ""))}
+        for e in exc.errors()
+    ]})
+
 
 # CORS
 app.add_middleware(

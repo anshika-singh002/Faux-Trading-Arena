@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
+import { useAuthStore } from "@/lib/auth-store";
 import { useLiveMarket } from "@/lib/live-market";
 import { useAssets } from "@/lib/assets";
 import { useAllRisk } from "@/lib/risk";
@@ -9,7 +11,7 @@ import { formatCurrency } from "@/lib/format";
 import {
   TrendingUp, BarChart2, Cpu, FlaskConical,
   MessageSquare, Shield, ArrowRight, Check,
-  ChevronDown, Zap, BookOpen, Trophy,
+  Zap, BookOpen, Trophy,
 } from "lucide-react";
 
 // Animated counter
@@ -121,7 +123,17 @@ export default function LandingPage() {
     .filter((r) => r.available && r.level === "high" && r.reasons.length > 0)
     .sort((a, b) => b.score - a.score)[0];
 
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const router = useRouter();
+  const loginAsDemo = useAuthStore((s) => s.loginAsDemo);
+  const [demoLoading, setDemoLoading] = useState(false);
+
+  async function startDemo() {
+    setDemoLoading(true);
+    const result = await loginAsDemo();
+    if (result.success) router.push("/dashboard");
+    else router.push("/login");   // the login page explains what went wrong
+    setDemoLoading(false);
+  }
 
   return (
     <div style={{ background: "var(--color-bg)", minHeight: "100vh" }}>
@@ -155,7 +167,7 @@ export default function LandingPage() {
           </Link>
 
           {/* Links — desktop */}
-          <div className="hidden md:flex" style={{ display: "flex", gap: "0.25rem", flex: 1 }}>
+          <div className="hidden md:flex" style={{ gap: "0.25rem", flex: 1 }}>
             {["Features", "How it works", "Leaderboard"].map((l) => (
               <a key={l} href={`#${l.toLowerCase().replace(/ /g, "-")}`} style={{
                 padding: "0.375rem 0.875rem",
@@ -202,14 +214,10 @@ export default function LandingPage() {
       {/* ======================================================
           HERO
       ====================================================== */}
-      <section style={{
+      <section className="layout-split" style={{
         padding: "6rem 1.5rem 4rem",
         maxWidth: 1200,
         margin: "0 auto",
-        display: "grid",
-        gridTemplateColumns: "1fr 1fr",
-        gap: "4rem",
-        alignItems: "center",
       }}>
         {/* Left */}
         <div>
@@ -268,7 +276,7 @@ export default function LandingPage() {
             }}>
               Start trading free <ArrowRight size={16} />
             </Link>
-            <Link href="/dashboard" style={{
+            <button onClick={startDemo} disabled={demoLoading} style={{
               display: "inline-flex",
               alignItems: "center",
               gap: "0.5rem",
@@ -278,12 +286,12 @@ export default function LandingPage() {
               borderRadius: "var(--radius-md)",
               fontWeight: 500,
               fontSize: "0.9375rem",
-              textDecoration: "none",
+              cursor: demoLoading ? "wait" : "pointer",
               border: "1px solid var(--color-border)",
               transition: "all var(--transition-fast)",
             }}>
-              View demo
-            </Link>
+              {demoLoading ? "Opening demo…" : "View demo"}
+            </button>
           </div>
 
           <div style={{ display: "flex", gap: "1.5rem", flexWrap: "wrap" }}>
@@ -418,11 +426,9 @@ export default function LandingPage() {
         background: "var(--color-bg-elevated)",
         padding: "1.5rem",
       }}>
-        <div style={{
+        <div className="layout-stats-4" style={{
           maxWidth: 900,
           margin: "0 auto",
-          display: "grid",
-          gridTemplateColumns: "repeat(4, 1fr)",
           gap: "1rem",
           textAlign: "center",
         }}>
@@ -566,7 +572,7 @@ export default function LandingPage() {
           AI SECTION
       ====================================================== */}
       <section style={{ padding: "5rem 1.5rem", maxWidth: 1200, margin: "0 auto" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4rem", alignItems: "center" }}>
+        <div className="layout-split">
           <div>
             <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--color-brand)", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: "0.75rem" }}>
               AI Integration

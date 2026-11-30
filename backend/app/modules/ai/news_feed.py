@@ -15,6 +15,17 @@ import httpx
 logger = logging.getLogger(__name__)
 
 FEED_URL = "https://news.google.com/rss/search"
+
+# Search results that are price-quote / landing pages, not news articles
+_NOT_NEWS = (
+    "stock price, news, quote", "quote & history", "live share/stock market news",
+    "share price today", "stock price today", "share price live", "stock quote",
+)
+
+
+def _is_news(title: str) -> bool:
+    t = title.lower()
+    return bool(t) and not any(marker in t for marker in _NOT_NEWS)
 CACHE_SECONDS = 600
 _cache: dict[str, tuple[float, list[dict]]] = {}
 
@@ -32,6 +43,8 @@ def _parse(xml_text: str, limit: int) -> list[dict]:
             published = parsedate_to_datetime(node.findtext("pubDate") or "").astimezone(timezone.utc)
         except (TypeError, ValueError):
             published = datetime.now(timezone.utc)
+        if not _is_news(title):
+            continue
         items.append({
             "title": title,
             "source": source or "Google News",

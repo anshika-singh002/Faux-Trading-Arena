@@ -28,6 +28,15 @@ export default function RegisterPage() {
     if (password.length < 8) {
       setError("Password must be at least 8 characters."); return;
     }
+    if (new TextEncoder().encode(password).length > 72) {
+      setError("Password must be at most 72 characters."); return;
+    }
+    if (username.length < 3 || username.length > 30) {
+      setError("Username must be 3 to 30 characters."); return;
+    }
+    if (!firstName.trim() || firstName.trim().length > 50) {
+      setError("First name must be 1 to 50 characters."); return;
+    }
     if (!/^[a-zA-Z0-9_]+$/.test(username)) {
       setError("Username can only contain letters, numbers, and underscores."); return;
     }
@@ -99,6 +108,7 @@ export default function RegisterPage() {
               <input
                 className="input-base"
                 placeholder="Alex"
+                maxLength={50}
                 value={firstName}
                 onChange={(e) => setFirstName(e.target.value)}
                 required
@@ -113,6 +123,7 @@ export default function RegisterPage() {
               <input
                 className="input-base"
                 placeholder="trader99"
+                maxLength={30}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -151,6 +162,7 @@ export default function RegisterPage() {
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 minLength={8}
+                maxLength={72}
                 autoComplete="new-password"
                 style={{ paddingRight: 40 }}
                 disabled={loading}

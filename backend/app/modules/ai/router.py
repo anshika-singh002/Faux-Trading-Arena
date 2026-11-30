@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 
 from app.core.database import get_db
@@ -26,18 +26,41 @@ class PredictionOut(BaseModel):
     risk_factors: list[str]
     generated_at: str
     is_mock: bool
+    probabilities: Optional[dict[str, float]] = None
 
 
 class ChatRequest(BaseModel):
-    message: str
-    history: list[dict] = []
-    context: dict = {}
+    message: str = Field(min_length=1, max_length=2000)
+    history: list[dict] = Field(default_factory=list, max_length=200)   # only used for the demo account
+    context: dict = Field(default_factory=dict)
+
+    @field_validator("message")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Message cannot be blank")
+        return v
 
 
 class ChatResponse(BaseModel):
     content: str
     context_used: list[str]
     is_mock: bool
+    ai: bool = False          # True when the language model wrote the answer
+
+
+class ChatStatus(BaseModel):
+    ai_enabled: bool
+    provider: Optional[str] = None    # "Groq" | "Gemini"
+    model: Optional[str] = None
+    history_saved: bool
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+    timestamp: Optional[str] = None
 
 
 @router.get("/predict/{symbol}", response_model=PredictionOut)
@@ -46,12 +69,89 @@ async def predict(
     current_user: User = Depends(get_current_user),
 ):
     symbol = symbol.upper()
+    if symbol not in AI_SYMBOLS:
+        raise HTTPException(status_code=404, detail=f"No AI model for {symbol}: the models cover 10 specific stocks")
     price = get_price(symbol)
-    if not price:
-        raise HTTPException(status_code=404, detail=f"Asset {symbol} not found")
-
-    result = await ai_service.get_prediction(symbol=symbol, current_price=price)
+    result = await ai_service.get_prediction(symbol=symbol, current_price=price) if price else None
+    if result is None or result.is_mock:       # never serve placeholder output as a prediction
+        raise HTTPException(status_code=503, detail=f"No prediction for {symbol} right now: live price history is unavailable")
     return result.__dict__
+
+
+@router.get("/model-performance")
+async def model_performance(current_user: User = Depends(get_current_user)):
+    """
+    Honest, held-out scores for both models (measured on data after the training cutoff),
+    next to the naive baselines they have to beat. Read from each model's config.json.
+    """
+    from app.modules.ai.ml_service import MODEL1_CONFIG, MODEL2_CONFIG, MODEL3_CONFIG, _read_json
+
+    c1, c2, c3 = _read_json(MODEL1_CONFIG), _read_json(MODEL2_CONFIG), _read_json(MODEL3_CONFIG)
+    m1, m2, m3 = c1.get("metrics", {}), c2.get("metrics", {}), c3.get("metrics", {})
+    return {
+        "model3": {
+            "task": "Will volatility rise over the next 10 days?",
+            "base_rate": c3.get("base_rate"),
+            "accuracy": m3.get("test_accuracy"), "baseline_accuracy": m3.get("baseline_accuracy_majority_class"),
+            "auc": m3.get("test_auc"), "naive_auc": m3.get("naive_single_feature_auc"),
+            "walk_forward_auc": m3.get("walk_forward_mean_auc"),
+            "top_quintile_rise_rate": m3.get("rise_rate_when_top_quintile"),
+            "bottom_quintile_rise_rate": m3.get("rise_rate_when_bottom_quintile"),
+            "test_period": f"{m3.get('test_start', '')} to {m3.get('test_end', '')}",
+            "samples": m3.get("test_samples"), "evaluation": c3.get("evaluation_protocol"),
+        },
+        "model1": {
+            "task": "5-day direction (UP / DOWN)",
+            "accuracy": m1.get("test_accuracy"), "baseline_accuracy": m1.get("baseline_accuracy_always_up"),
+            "auc": m1.get("test_auc"), "walk_forward_auc": m1.get("walk_forward_mean_auc"),
+            "test_period": f"{m1.get('test_start', '')} to {m1.get('test_end', '')}",
+            "samples": m1.get("test_samples"), "evaluation": c1.get("evaluation_protocol"),
+        },
+        "model2": {
+            "task": "5-day BUY / HOLD / SELL (+/-1.5% bands)",
+            "accuracy": m2.get("test_accuracy"), "baseline_accuracy": m2.get("baseline_accuracy_majority_class"),
+            "buy_auc": m2.get("buy_auc"), "sell_auc": m2.get("sell_auc"),
+            "buy_precision": m2.get("buy_precision"), "sell_precision": m2.get("sell_precision"),
+            "avg_return_after_buy_pct": m2.get("avg_fwd_return_pct_after_buy"),
+            "avg_return_after_sell_pct": m2.get("avg_fwd_return_pct_after_sell"),
+            "avg_return_all_days_pct": m2.get("avg_fwd_return_pct_all_days"),
+            "test_period": f"{m2.get('test_start', '')} to {m2.get('test_end', '')}",
+            "samples": m2.get("test_samples"), "evaluation": c2.get("evaluation_protocol"),
+        },
+    }
+
+
+class RiskForecastOut(BaseModel):
+    symbol: str
+    company: str
+    p_rise: float
+    outlook: str                      # "rising" | "steady" | "falling"
+    base_rate: Optional[float] = None
+    current_volatility_pct: Optional[float] = None
+    generated_at: str
+
+
+@router.get("/risk-forecast", response_model=list[RiskForecastOut])
+async def risk_forecast_all(current_user: User = Depends(get_current_user)):
+    """Model 3 for all 10 AI stocks: chance that volatility rises over the next 10 trading days (highest first)."""
+    from app.modules.ai.ml_service import risk_forecast_service
+
+    rows = [r for r in (risk_forecast_service.predict(sym) for sym in sorted(AI_SYMBOLS)) if r]
+    rows.sort(key=lambda r: r["p_rise"], reverse=True)
+    return rows
+
+
+@router.get("/risk-forecast/{symbol}", response_model=RiskForecastOut)
+async def risk_forecast_symbol(symbol: str, current_user: User = Depends(get_current_user)):
+    from app.modules.ai.ml_service import risk_forecast_service
+
+    symbol = symbol.upper()
+    if symbol not in AI_SYMBOLS:
+        raise HTTPException(status_code=404, detail=f"No AI model for {symbol}: the models cover 10 specific stocks")
+    row = risk_forecast_service.predict(symbol)
+    if row is None:
+        raise HTTPException(status_code=503, detail=f"Not enough live price history for {symbol} yet")
+    return row
 
 
 @router.get("/portfolio-insight")
@@ -70,18 +170,20 @@ async def portfolio_insight(
     positions_data = [
         {
             "symbol": p.symbol,
-            "quantity": p.quantity,
-            "avg_cost": p.avg_cost,
-            "market_value": p.quantity * get_price(p.symbol, p.avg_cost),
-            "weight": 0,
+            "quantity": float(p.quantity),
+            "avg_cost": float(p.avg_cost),
+            "market_value": float(p.quantity) * float(get_price(p.symbol) or p.avg_cost),
+            "weight": 0.0,
         }
         for p in positions
     ]
-    insight = await ai_service.get_portfolio_insight(
-        positions=positions_data,
-        cash=current_user.virtual_balance,
-    )
-    return insight.__dict__
+    cash = float(current_user.virtual_balance)
+    total_value = cash + sum(p["market_value"] for p in positions_data)
+    for p in positions_data:
+        p["weight"] = (p["market_value"] / total_value * 100) if total_value > 0 else 0.0
+    from app.modules.ai.insight import portfolio_insight as build_insight
+
+    return build_insight(positions_data, cash).__dict__
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -90,38 +192,42 @@ async def chat(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # Stock / portfolio / market questions are answered from live data
-    from app.modules.ai.coach import coach_reply
+    from app.modules.ai import chat_service
 
-    grounded = await coach_reply(payload.message, current_user, db)
-    if grounded is not None:
-        content, used = grounded
-        return ChatResponse(content=content, context_used=used, is_mock=False)
+    return await chat_service.reply(payload.message, payload.history, current_user, db)
 
-    # General concept questions fall back to the educational answers
-    response = await ai_service.chat(
-        message=payload.message,
-        history=payload.history,
-        context=payload.context,
+
+@router.get("/chat/status", response_model=ChatStatus)
+async def chat_status(current_user: User = Depends(get_current_user)):
+    from app.modules.ai import chat_service
+
+    provider = chat_service.active_provider()
+    return ChatStatus(
+        ai_enabled=provider is not None,
+        provider=provider[0] if provider else None,
+        model=provider[1] if provider else None,
+        history_saved=not chat_service._is_demo(current_user),
     )
-    # These answers are static lessons, not data-driven: label them as such
-    import re as _re
-    content = _re.sub(
-        r"\n*_\[Mock AI Coach response[^\]]*\]_\s*$",
-        "\n\n_General education. For live data, ask about a specific stock, your portfolio, or the market._",
-        response.content,
-    )
-    return ChatResponse(
-        content=content,
-        context_used=response.context_used,
-        is_mock=response.is_mock,
-    )
+
+
+@router.get("/chat/history", response_model=list[ChatMessage])
+async def chat_history(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    from app.modules.ai import chat_service
+
+    return await chat_service.history_for(db, current_user)
+
+
+@router.delete("/chat/history", status_code=204)
+async def clear_chat_history(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    from app.modules.ai import chat_service
+
+    await chat_service.clear_history(db, current_user)
 
 
 # ── News Analysis ─────────────────────────────────────────────────────────────
 
-import random
-from datetime import datetime, timezone, timedelta
+import re
+from datetime import datetime, timezone
 
 
 class NewsItem(BaseModel):
@@ -129,6 +235,7 @@ class NewsItem(BaseModel):
     headline: str
     summary: str
     source: str
+    url: str = ""
     sentiment: str
     sentiment_score: float
     symbols_mentioned: list[str]
@@ -159,29 +266,6 @@ class MarketSentimentOut(BaseModel):
     top_movers: list[dict]
     last_updated: str
     is_live: bool = False
-
-
-def _ago(hours: float) -> str:
-    dt = datetime.now(timezone.utc) - timedelta(hours=hours)
-    return dt.isoformat()
-
-
-def _build_news_items(symbol: str, headlines: list) -> list[NewsItem]:
-    items = []
-    intervals = [0.5, 1.5, 3, 6, 9, 14, 22]
-    for i, (headline, sentiment, score, source) in enumerate(headlines):
-        items.append(NewsItem(
-            id=f"news_{symbol}_{i}",
-            headline=headline,
-            summary=headline,   # concise enough; extend with real NLP later
-            source=source,
-            sentiment=sentiment,
-            sentiment_score=round(score, 3),
-            symbols_mentioned=[symbol],
-            category="earnings" if "Q" in headline else "macro" if "RBI" in headline or "GST" in headline else "company",
-            published_at=_ago(intervals[i % len(intervals)]),
-        ))
-    return items
 
 
 _COMPANY_NAMES = dict(STOCK_NAMES)   # whole universe; market-wide sentiment samples the AI stocks only
@@ -280,7 +364,7 @@ async def news_analysis(
             news_items=[
                 NewsItem(
                     id=f"live_{symbol}_{i}", headline=r["title"], summary=r["title"],
-                    source=r["source"], sentiment=r["sentiment"],
+                    source=r["source"], url=r.get("url", ""), sentiment=r["sentiment"],
                     sentiment_score=round(r["score"], 3), symbols_mentioned=[symbol],
                     category=_headline_category(r["title"]), published_at=r["published_at"],
                 )
@@ -370,19 +454,29 @@ class MarketNewsResponse(BaseModel):
     is_live: bool
 
 
+_POS_WORDS = [
+    "profit", "profits", "growth", "rise", "rises", "rising", "surge", "surges", "gain", "gains", "beat", "beats",
+    "strong", "rally", "rallies", "upgrade", "upgrades", "record", "win", "wins", "launch", "expand", "expands",
+    "positive", "bullish", "buy", "outperform", "robust", "improvement", "jump", "jumps", "soar", "soars",
+    "climb", "climbs", "boost", "boosts", "dividend", "advance", "advances", "higher", "upbeat", "optimism",
+    "best", "highs", "top gainer", "order win", "all-time high", "recovery", "rebound", "rebounds",
+]
+_NEG_WORDS = [
+    "loss", "losses", "fall", "falls", "falling", "drop", "drops", "decline", "declines", "miss", "misses",
+    "weak", "cut", "cuts", "pressure", "risk", "concern", "concerns", "warning", "debt", "struggle", "bearish",
+    "sell", "underperform", "disappoint", "disappoints", "slowdown", "delay", "slump", "plunge", "plunges",
+    "tank", "tanks", "crash", "52-week low", "top loser", "probe", "fraud", "penalty", "lower", "downgrade",
+    "downgrades", "selloff", "sell-off", "worst", "lows",
+]
+_POS_RE = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in _POS_WORDS) + r")\b")
+_NEG_RE = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in _NEG_WORDS) + r")\b")
+
+
 def _score_sentiment(text: str) -> tuple[str, float]:
-    """Simple keyword-based sentiment scoring."""
+    """Keyword sentiment on whole words (so "execute" or "enterprise" don't trigger "cut" / "rise")."""
     text_lower = text.lower()
-    pos_words = ["profit", "growth", "rise", "surge", "gain", "beat", "strong",
-                 "rally", "upgrade", "record", "win", "launch", "expand", "positive",
-                 "bullish", "buy", "outperform", "robust", "improvement", "jump",
-                 "soar", "climb", "top gainer", "boost", "order win", "dividend"]
-    neg_words = ["loss", "fall", "drop", "decline", "miss", "weak", "cut", "pressure",
-                 "risk", "concern", "warning", "debt", "struggle", "bearish", "sell",
-                 "underperform", "disappoint", "slowdown", "delay", "slump", "plunge",
-                 "tank", "crash", "52-week low", "top loser", "probe", "fraud", "penalty"]
-    pos = sum(1 for w in pos_words if w in text_lower)
-    neg = sum(1 for w in neg_words if w in text_lower)
+    pos = len(_POS_RE.findall(text_lower))
+    neg = len(_NEG_RE.findall(text_lower))
     if pos > neg:
         score = min(0.3 + (pos - neg) * 0.1, 0.9)
         return "positive", round(score, 2)
@@ -553,6 +647,8 @@ class Model1PredictionOut(BaseModel):
 
 
 class Model1AllOut(BaseModel):
+    model_config = {"protected_namespaces": ()}
+
     predictions: list[Model1PredictionOut]
     model_info: dict
     generated_at: str
@@ -619,12 +715,17 @@ async def model1_predict_all(
     cfg_path = MODEL1_DIR / "config.json"
     cfg = _json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
 
+    m = cfg.get("metrics", {})
     model_info = {
         "model_type":       cfg.get("model_type", "Global XGBoost"),
-        "n_features":       cfg.get("number_of_features", 47),
+        "n_features":       cfg.get("number_of_features", 0),
         "train_period":     f"{cfg.get('training_start','')} to {cfg.get('training_end','')}",
         "test_accuracy":    f"{cfg.get('test_accuracy', 0)*100:.1f}%",
         "test_auc":         round(cfg.get("test_auc", 0), 3),
+        "baseline_accuracy": f"{m.get('baseline_accuracy_always_up', 0)*100:.1f}%",
+        "test_period":      f"{m.get('test_start', '')} to {m.get('test_end', '')}",
+        "walk_forward_auc": m.get("walk_forward_mean_auc"),
+        "evaluation":       cfg.get("evaluation_protocol", ""),
         "prediction_type":  cfg.get("prediction_type", "5-Day Stock Direction"),
         "classes":          ["DOWN", "UP"],
     }

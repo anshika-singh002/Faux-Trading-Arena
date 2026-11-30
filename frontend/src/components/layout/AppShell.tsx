@@ -27,9 +27,9 @@ export function AppShell({ children }: AppShellProps) {
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
         <TopBar />
         <main
+          className="app-main"
           style={{
             flex: 1,
-            padding: "1.5rem",
             overflowY: "auto",
           }}
         >

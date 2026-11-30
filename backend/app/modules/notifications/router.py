@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, update
 from pydantic import BaseModel
@@ -22,8 +22,7 @@ class NotificationOut(BaseModel):
     related_symbol: Optional[str]
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = {"from_attributes": True}
 
 
 @router.get("/", response_model=list[NotificationOut])
@@ -46,7 +45,7 @@ async def mark_read(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await db.execute(
+    result = await db.execute(
         update(Notification)
         .where(
             Notification.id == notification_id,
@@ -54,6 +53,8 @@ async def mark_read(
         )
         .values(is_read=True)
     )
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
     return {"message": "Marked as read"}
 
 

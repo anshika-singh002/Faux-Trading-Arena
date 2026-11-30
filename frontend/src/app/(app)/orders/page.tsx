@@ -5,7 +5,7 @@ import Link from "next/link";
 import { RefreshCw, Package } from "lucide-react";
 import { OrderStatusBadge } from "@/components/ui/Badge";
 import { formatCurrency } from "@/lib/format";
-import { apiGetOrders, type OrderOut } from "@/lib/api";
+import { apiGetOrders, apiCancelOrder, type OrderOut } from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
 import type { OrderStatus } from "@/lib/types";
 
@@ -21,6 +21,8 @@ export default function OrdersPage() {
   const [orders, setOrders]     = useState<OrderOut[]>([]);
   const [loading, setLoading]   = useState(true);
   const [tab, setTab]           = useState<"all" | OrderStatus>("all");
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  const [error, setError]       = useState("");
 
   async function load(initial = false) {
     if (!isAuthenticated) return;
@@ -34,12 +36,27 @@ export default function OrdersPage() {
     return () => clearTimeout(id);
   }, [isAuthenticated]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  async function cancel(order: OrderOut) {
+    const what = `${order.side.toUpperCase()} ${order.quantity} ${order.symbol} at ${formatCurrency(order.price ?? 0)}`;
+    if (!window.confirm(`Cancel this limit order?\n\n${what}`)) return;
+    setCancelling(order.id);
+    setError("");
+    try {
+      await apiCancelOrder(order.id);
+    } catch (err) {
+      // most likely it filled a moment ago: the reload below shows its real status
+      setError(err instanceof Error ? err.message : "Could not cancel the order");
+    }
+    await load(true);
+    setCancelling(null);
+  }
+
   const filtered = tab === "all" ? orders : orders.filter(o => o.status === tab);
   const count = (s: OrderStatus) => orders.filter(o => o.status === s).length;
 
   const Sk = () => (
     <tr>
-      {[140, 48, 56, 64, 80, 80, 80, 70, 80].map((w, i) => (
+      {[140, 48, 56, 64, 80, 80, 80, 70, 80, 60].map((w, i) => (
         <td key={i} style={{ textAlign: i > 2 ? "right" : "left" }}>
           <div style={{ height: 14, width: w, borderRadius: 4, background: "var(--color-border)", marginLeft: i > 2 ? "auto" : 0 }} className="skeleton" />
         </td>
@@ -92,6 +109,12 @@ export default function OrdersPage() {
         ))}
       </div>
 
+      {error && (
+        <div role="alert" style={{ marginBottom: "1rem", padding: "0.625rem 0.875rem", background: "var(--color-negative-dim)", color: "var(--color-negative)", borderRadius: "var(--radius-md)", fontSize: "0.8125rem" }}>
+          {error}
+        </div>
+      )}
+
       {/* Table */}
       <div style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", borderRadius: "var(--radius-xl)", overflow: "hidden" }}>
         {!loading && filtered.length === 0 ? (
@@ -115,6 +138,7 @@ export default function OrdersPage() {
                 <th style={{ textAlign: "right" }}>Total</th>
                 <th>Status</th>
                 <th>Date</th>
+                <th aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -150,6 +174,13 @@ export default function OrdersPage() {
                   <td><OrderStatusBadge status={o.status as OrderStatus} /></td>
                   <td style={{ fontSize: "0.75rem", color: "var(--color-text-3)" }}>
                     {new Date(o.created_at).toLocaleDateString("en-IN")}
+                  </td>
+                  <td style={{ textAlign: "right" }}>
+                    {o.status === "open" && (
+                      <button onClick={() => cancel(o)} disabled={cancelling !== null} className="btn btn-ghost btn-sm" style={{ color: "var(--color-negative)" }}>
+                        {cancelling === o.id ? "Cancelling…" : "Cancel"}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

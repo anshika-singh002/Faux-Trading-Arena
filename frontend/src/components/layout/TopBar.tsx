@@ -288,7 +288,7 @@ export function TopBar() {
           aria-label="Search stocks"
         >
           <Search size={14} />
-          <span>Search Nifty 50 stocks…</span>
+          <span className="hidden sm:inline">Search stocks…</span>
           <span style={{
             marginLeft: "auto", background: "var(--color-surface-2)",
             borderRadius: 4, padding: "1px 5px",
@@ -311,15 +311,16 @@ export function TopBar() {
           </span>
           <span
             title="Prices come from Yahoo Finance and can be delayed by a few minutes"
+            className="hidden sm:inline"
             style={{
               marginLeft: 6, padding: "1px 7px", borderRadius: 999, fontSize: "0.6875rem", fontWeight: 600,
-              border: "1px solid var(--color-border)",
-              color: status === "live" ? "var(--color-positive)" : status === "offline" ? "var(--color-negative)" : "var(--color-text-3)",
+              border: "1px solid var(--color-border)", whiteSpace: "nowrap",
+              color: status === "live" && marketOpen !== false ? "var(--color-positive)" : status === "offline" ? "var(--color-negative)" : "var(--color-text-3)",
             }}
           >
             {status === "loading"
               ? "Connecting…"
-              : `${status === "live" ? "Live" : "Offline, last update"} ${lastUpdated ? new Date(lastUpdated).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST" : "none"}`}
+              : `${status === "live" ? (marketOpen === false ? "Last close" : "Live") : "Offline, last update"} ${lastUpdated ? new Date(lastUpdated).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST" : "none"}`}
           </span>
         </div>
 

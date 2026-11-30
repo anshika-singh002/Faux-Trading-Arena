@@ -104,6 +104,10 @@ def run_backtest(
     before `trade_from` so long indicators are warmed up; trading and all
     reported metrics begin on `trade_from`.
     """
+    if not capital or capital <= 0:
+        raise ValueError("Starting capital must be positive")
+    if fee_percent < 0 or slippage_percent < 0:
+        raise ValueError("Fees and slippage cannot be negative")
     rules = [
         {
             "indicator": _rule_get(r, "indicator"), "operator": _rule_get(r, "operator"),

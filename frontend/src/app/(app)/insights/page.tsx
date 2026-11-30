@@ -6,26 +6,36 @@ import {
   TrendingUp, TrendingDown, Minus, RefreshCw, Info, Cpu,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
-import { useLiveMarket } from "@/lib/live-market";
 import {
-  apiPredict, apiModel1PredictAll,
-  type PredictionResult, type Model1Prediction,
+  apiPredict, apiModel1PredictAll, apiModelPerformance, apiRiskForecastAll,
+  type PredictionResult, type Model1Prediction, type ModelPerformance, type RiskForecast,
 } from "@/lib/api";
 
-// ─── Static model-accuracy metadata (from training) ──────────────────────────
-const MODEL2_META: Record<string, { accuracy: string; rocAuc: number; company: string }> = {
-  SBIN:       { company: "State Bank of India",       accuracy: "81.2%", rocAuc: 0.887 },
-  RELIANCE:   { company: "Reliance Industries",       accuracy: "82.5%", rocAuc: 0.890 },
-  HDFCBANK:   { company: "HDFC Bank",                 accuracy: "80.8%", rocAuc: 0.879 },
-  ABCAPITAL:  { company: "Aditya Birla Capital",      accuracy: "78.3%", rocAuc: 0.884 },
-  ICICIBANK:  { company: "ICICI Bank",                accuracy: "80.0%", rocAuc: 0.874 },
-  INFY:       { company: "Infosys",                   accuracy: "81.6%", rocAuc: 0.892 },
-  TCS:        { company: "TCS",                       accuracy: "82.0%", rocAuc: 0.914 },
-  ITC:        { company: "ITC",                       accuracy: "80.2%", rocAuc: 0.882 },
-  LT:         { company: "Larsen & Toubro",           accuracy: "81.8%", rocAuc: 0.903 },
-  BHARTIARTL: { company: "Bharti Airtel",             accuracy: "84.3%", rocAuc: 0.893 },
+const COMPANIES: Record<string, string> = {
+  SBIN: "State Bank of India", RELIANCE: "Reliance Industries", HDFCBANK: "HDFC Bank",
+  ABCAPITAL: "Aditya Birla Capital", ICICIBANK: "ICICI Bank", INFY: "Infosys", TCS: "TCS",
+  ITC: "ITC", LT: "Larsen & Toubro", BHARTIARTL: "Bharti Airtel",
 };
-const SYMBOLS = Object.keys(MODEL2_META);
+const SYMBOLS = Object.keys(COMPANIES);
+
+const pct = (v: number | null | undefined, digits = 1) => (v == null ? "n/a" : `${(v * 100).toFixed(digits)}%`);
+
+// ─── Honest scores: measured on data the models never saw ────────────────────
+
+function PerformanceNote({ perf }: { perf: ModelPerformance | null }) {
+  if (!perf) return null;
+  const { model1: m1, model2: m2 } = perf;
+  return (
+    <div style={{ marginBottom: "1.5rem", padding: "0.875rem 1rem", background: "var(--color-warning-dim)", border: "1px solid var(--color-border)", borderRadius: "var(--radius-lg)", fontSize: "0.8125rem", color: "var(--color-text-2)", lineHeight: 1.55 }}>
+      <strong style={{ color: "var(--color-text)" }}>How good are these signals? Honest, held-out numbers.</strong>{" "}
+      Tested on {m1.test_period} (data after training ended). Model 1 called the 5-day direction right{" "}
+      <strong>{pct(m1.accuracy)}</strong> of the time (always guessing UP scores {pct(m1.baseline_accuracy)}; AUC {m1.auc?.toFixed(2)}, where 0.50 is a coin flip).
+      Model 2 scored <strong>{pct(m2.accuracy)}</strong> against {pct(m2.baseline_accuracy)} for always picking the most common outcome.
+      Price direction is mostly noise, so treat those two as weak evidence. The Risk Forecast is different: it scored{" "}
+      <strong>{pct(perf.model3.accuracy)}</strong> against {pct(perf.model3.baseline_accuracy)} (AUC {perf.model3.auc?.toFixed(2)}, positive in every year tested).
+    </div>
+  );
+}
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -98,15 +108,14 @@ function ProbBar2({ up, down }: { up: number; down: number }) {
 
 interface Card2 {
   symbol: string; company: string; direction: Dir3;
-  score: number; priceCurrent: number; priceShort: number;
-  accuracy: string; pBuy?: number; pHold?: number; pSell?: number;
+  score: number; priceCurrent: number; priceMedium: number;
+  pBuy?: number; pHold?: number; pSell?: number;
   pUp?: number; pDown?: number; isLive: boolean;
 }
 
 // ─── Model 2 tab ──────────────────────────────────────────────────────────────
 
-function Model2Tab() {
-  const { quotes } = useLiveMarket();
+function Model2Tab({ perf }: { perf: ModelPerformance | null }) {
   const [cards, setCards]   = useState<Card2[]>([]);
   const [loading, setLoading] = useState(true);
   const [liveCount, setLiveCount] = useState(0);
@@ -117,20 +126,15 @@ function Model2Tab() {
     const results: Card2[] = [];
     let live = 0;
     await Promise.all(SYMBOLS.map(async (sym) => {
-      const meta = MODEL2_META[sym];
-      const basePrice = quotes[sym]?.price ?? 0;
       try {
         const r: PredictionResult = await apiPredict(sym);
+        // Mock output (no real candles) carries no probabilities: show nothing rather than invent them
+        if (r.is_mock || !r.probabilities) return;
         live++;
-        const s = r.confidence_score;
         const dir = dirFrom(r.direction);
-        let pBuy = 0, pHold = 0, pSell = 0;
-        if (dir === "UP")   { pBuy = s; pSell = (1-s)*0.4; pHold = (1-s)*0.6; }
-        else if (dir === "DOWN") { pSell = s; pBuy = (1-s)*0.4; pHold = (1-s)*0.6; }
-        else { pHold = 0.5+s*0.3; pBuy = (1-pHold)/2; pSell = (1-pHold)/2; }
-        results.push({ symbol: sym, company: meta.company, direction: dir, score: s,
-          priceCurrent: r.current_price, priceShort: r.predicted_price_short,
-          accuracy: meta.accuracy, pBuy, pHold, pSell, isLive: !r.is_mock });
+        results.push({ symbol: sym, company: COMPANIES[sym], direction: dir, score: r.confidence_score,
+          priceCurrent: r.current_price, priceMedium: r.predicted_price_medium,
+          pBuy: r.probabilities.buy, pHold: r.probabilities.hold, pSell: r.probabilities.sell, isLive: true });
       } catch {
         return; // model unreachable: show nothing for this stock rather than a stored snapshot
       }
@@ -142,7 +146,7 @@ function Model2Tab() {
   useEffect(() => {
     const id = setTimeout(() => fetch(), 0);
     return () => clearTimeout(id);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div>
@@ -150,7 +154,7 @@ function Model2Tab() {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.25rem" }}>
         <div>
           <p style={{ fontSize: "0.875rem", color: "var(--color-text-3)", margin: 0 }}>
-            Per-stock XGBoost classifiers · 67 features · 3-class BUY / HOLD / SELL · 5-day horizon
+            Pooled XGBoost classifier · scale-free features · 3-class BUY / HOLD / SELL · 5-day horizon
           </p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
@@ -198,7 +202,7 @@ function Model2Tab() {
             </div>
           ))
           : cards.map((card) => {
-            const diffPct = card.priceCurrent > 0 ? ((card.priceShort-card.priceCurrent)/card.priceCurrent)*100 : 0;
+            const diffPct = card.priceCurrent > 0 ? ((card.priceMedium-card.priceCurrent)/card.priceCurrent)*100 : 0;
             return (
               <div key={card.symbol} style={{
                 background: "var(--color-surface)",
@@ -217,7 +221,7 @@ function Model2Tab() {
                   <span style={{ fontFamily:"var(--font-mono)", fontSize:"1.125rem", fontWeight:700 }}>{formatCurrency(card.priceCurrent)}</span>
                   {card.priceCurrent > 0 && (
                     <span style={{ fontSize:"0.8125rem", fontFamily:"var(--font-mono)", color: diffPct>=0?"var(--color-positive)":"var(--color-negative)" }}>
-                      {diffPct>=0?"+":""}{diffPct.toFixed(1)}% est.
+                      {diffPct>=0?"+":""}{diffPct.toFixed(1)}% hist. avg
                     </span>
                   )}
                 </div>
@@ -229,14 +233,14 @@ function Model2Tab() {
                 </div>
                 <div style={{ display:"flex", justifyContent:"space-between", paddingTop:"0.75rem", borderTop:"1px solid var(--color-border-dim)" }}>
                   <div>
-                    <div style={{ fontSize:"0.625rem", color:"var(--color-text-3)", marginBottom:2 }}>5-DAY TARGET</div>
+                    <div style={{ fontSize:"0.625rem", color:"var(--color-text-3)", marginBottom:2 }} title="Average 5-day move that followed this signal in the held-out test period. Not a forecast.">AVG 5-DAY OUTCOME</div>
                     <div style={{ fontFamily:"var(--font-mono)", fontWeight:600, fontSize:"0.875rem", color: card.direction==="UP"?"var(--color-positive)":card.direction==="DOWN"?"var(--color-negative)":"var(--color-text-2)" }}>
-                      {formatCurrency(card.priceShort)}
+                      {formatCurrency(card.priceMedium)}
                     </div>
                   </div>
                   <div style={{ textAlign:"right" }}>
-                    <div style={{ fontSize:"0.625rem", color:"var(--color-text-3)", marginBottom:2 }}>ACCURACY</div>
-                    <div style={{ fontFamily:"var(--font-mono)", fontWeight:600, fontSize:"0.875rem", color:"var(--color-positive)" }}>{card.accuracy}</div>
+                    <div style={{ fontSize:"0.625rem", color:"var(--color-text-3)", marginBottom:2 }}>HELD-OUT ACCURACY</div>
+                    <div style={{ fontFamily:"var(--font-mono)", fontWeight:600, fontSize:"0.875rem", color:"var(--color-text-2)" }}>{pct(perf?.model2.accuracy)}</div>
                   </div>
                 </div>
               </div>
@@ -244,6 +248,82 @@ function Model2Tab() {
           })
         }
       </div>
+    </div>
+  );
+}
+
+// ─── Model 3 tab: risk forecast (the model with a real, stable edge) ──────────
+
+function Model3Tab({ perf }: { perf: ModelPerformance | null }) {
+  const [rows, setRows] = useState<RiskForecast[]>([]);
+  const [loading, setLoading] = useState(true);
+  const m3 = perf?.model3;
+
+  useEffect(() => {
+    apiRiskForecastAll().then(setRows).catch(() => setRows([])).finally(() => setLoading(false));
+  }, []);
+
+  const color = (o: string) => (o === "rising" ? "var(--color-negative)" : o === "falling" ? "var(--color-positive)" : "var(--color-text-3)");
+
+  return (
+    <div>
+      <p style={{ fontSize: "0.875rem", color: "var(--color-text-3)", margin: "0 0 1.25rem" }}>
+        Pooled XGBoost · chance that the next 10 trading days are <strong>more volatile</strong> than the last 20. It forecasts risk, not direction.
+      </p>
+      {m3 && (
+        <div style={{ display: "flex", gap: "1px", background: "var(--color-border)", borderRadius: "var(--radius-xl)", overflow: "hidden", marginBottom: "1.5rem" }}>
+          {[
+            { label: "Held-out Accuracy", value: pct(m3.accuracy) },
+            { label: "Baseline", value: pct(m3.baseline_accuracy) },
+            { label: "Held-out AUC", value: m3.auc?.toFixed(2) ?? "n/a" },
+            { label: "Walk-forward AUC", value: m3.walk_forward_auc?.toFixed(2) ?? "n/a" },
+            { label: "Top-fifth hit rate", value: pct(m3.top_quintile_rise_rate, 0) },
+            { label: "Bottom-fifth hit rate", value: pct(m3.bottom_quintile_rise_rate, 0) },
+          ].map(({ label, value }) => (
+            <div key={label} style={{ flex: 1, background: "var(--color-surface)", padding: "0.875rem 1rem", textAlign: "center" }}>
+              <div style={{ fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: "0.9375rem" }}>{value}</div>
+              <div style={{ fontSize: "0.625rem", color: "var(--color-text-3)", marginTop: 2 }}>{label}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", borderRadius: "var(--radius-xl)", overflow: "hidden" }}>
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Stock</th><th>Company</th>
+              <th style={{ textAlign: "right" }}>Volatility now (annualised)</th>
+              <th style={{ textAlign: "center" }}>Chance risk rises</th>
+              <th style={{ textAlign: "center" }}>Outlook</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr><td colSpan={5} style={{ textAlign: "center", color: "var(--color-text-3)", padding: "1.5rem" }}>Loading…</td></tr>
+            ) : rows.length === 0 ? (
+              <tr><td colSpan={5} style={{ textAlign: "center", color: "var(--color-text-3)", padding: "1.5rem" }}>Risk forecast unavailable until live price history loads.</td></tr>
+            ) : rows.map((r) => (
+              <tr key={r.symbol}>
+                <td><Link href={`/market/${r.symbol}`} style={{ fontWeight: 600, color: "var(--color-text)", textDecoration: "none" }}>{r.symbol}</Link></td>
+                <td style={{ color: "var(--color-text-2)", fontSize: "0.875rem" }}>{r.company}</td>
+                <td style={{ textAlign: "right", fontFamily: "var(--font-mono)", fontSize: "0.875rem" }}>{r.current_volatility_pct != null ? `${r.current_volatility_pct.toFixed(1)}%` : "n/a"}</td>
+                <td style={{ textAlign: "center" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "center" }}>
+                    <div style={{ width: 80, height: 6, borderRadius: 3, background: "var(--color-border)", overflow: "hidden" }}>
+                      <div style={{ width: `${Math.round(r.p_rise * 100)}%`, height: "100%", background: color(r.outlook), borderRadius: 3 }} />
+                    </div>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.75rem", minWidth: 36 }}>{Math.round(r.p_rise * 100)}%</span>
+                  </div>
+                </td>
+                <td style={{ textAlign: "center", fontWeight: 700, fontSize: "0.75rem", color: color(r.outlook), textTransform: "uppercase" }}>{r.outlook}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p style={{ fontSize: "0.75rem", color: "var(--color-text-3)", marginTop: "0.75rem" }}>
+        &ldquo;Rising&rdquo; means bigger daily swings are likely, in either direction. Consider smaller position sizes. In the training data volatility rose about {pct(m3?.base_rate, 0)} of the time, so only readings well above or below that carry information.
+      </p>
     </div>
   );
 }
@@ -270,7 +350,7 @@ function Model1Tab() {
   useEffect(() => {
     const id = setTimeout(() => fetch(), 0);
     return () => clearTimeout(id);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   const bullish = preds.filter(p => p.direction === "UP").length;
   const bearish = preds.filter(p => p.direction === "DOWN").length;
@@ -280,7 +360,7 @@ function Model1Tab() {
       {/* Header row */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.25rem" }}>
         <p style={{ fontSize: "0.875rem", color: "var(--color-text-3)", margin: 0 }}>
-          Single global XGBoost · {(info.n_features as number) || 47} features · Binary UP / DOWN · 5-day horizon
+          Single global XGBoost · {(info.n_features as number) || 0} features · Binary UP / DOWN · 5-day horizon
         </p>
         <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
           {!loading && preds.length > 0 && preds[0].is_live && (
@@ -297,8 +377,9 @@ function Model1Tab() {
       {!loading && Object.keys(info).length > 0 && (
         <div style={{ display: "flex", gap: "1px", background: "var(--color-border)", borderRadius: "var(--radius-xl)", overflow: "hidden", marginBottom: "1.5rem" }}>
           {[
-            { label: "Test Accuracy",  value: info.test_accuracy as string },
-            { label: "ROC-AUC",        value: String(info.test_auc) },
+            { label: "Held-out Accuracy", value: info.test_accuracy as string },
+            { label: "Baseline (always UP)", value: (info.baseline_accuracy as string) ?? "n/a" },
+            { label: "Held-out AUC",   value: String(info.test_auc) },
             { label: "Features",       value: String(info.n_features) },
             { label: "Train Period",   value: info.train_period as string },
             { label: "Bullish",        value: String(bullish), color: "var(--color-positive)" },
@@ -320,11 +401,11 @@ function Model1Tab() {
               <th>Stock</th>
               <th>Company</th>
               <th style={{ textAlign: "right" }}>Current Price</th>
-              <th style={{ textAlign: "right" }}>5-day Target</th>
+              <th style={{ textAlign: "right" }} title="Current price moved by the average 5-day return that followed this signal in the held-out period. Not a forecast.">Avg 5-day Outcome</th>
               <th style={{ textAlign: "center" }}>UP Probability</th>
               <th style={{ textAlign: "center" }}>Signal</th>
-              <th style={{ textAlign: "right" }}>Accuracy</th>
-              <th style={{ textAlign: "right" }}>ROC-AUC</th>
+              <th style={{ textAlign: "right" }}>Held-out Acc.</th>
+              <th style={{ textAlign: "right" }}>Held-out AUC</th>
             </tr>
           </thead>
           <tbody>
@@ -358,7 +439,7 @@ function Model1Tab() {
                   <td style={{ textAlign:"center" }}>
                     <SignalBadge dir={p.direction} />
                   </td>
-                  <td style={{ textAlign:"right", fontFamily:"var(--font-mono)", color:"var(--color-positive)", fontWeight:600, fontSize:"0.875rem" }}>{p.accuracy}</td>
+                  <td style={{ textAlign:"right", fontFamily:"var(--font-mono)", color:"var(--color-text-2)", fontWeight:600, fontSize:"0.875rem" }}>{p.accuracy}</td>
                   <td style={{ textAlign:"right", fontFamily:"var(--font-mono)", color:"var(--color-text-2)", fontSize:"0.875rem" }}>{p.roc_auc.toFixed(3)}</td>
                 </tr>
               ))
@@ -373,11 +454,14 @@ function Model1Tab() {
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function InsightsPage() {
-  const [activeTab, setActiveTab] = useState<"model2" | "model1">("model1");
+  const [activeTab, setActiveTab] = useState<"model3" | "model2" | "model1">("model3");
+  const [perf, setPerf] = useState<ModelPerformance | null>(null);
+  useEffect(() => { apiModelPerformance().then(setPerf).catch(() => setPerf(null)); }, []);
 
   const tabs = [
-    { id: "model1" as const, label: "Model 1", sub: "UP / DOWN · Global · 47 features" },
-    { id: "model2" as const, label: "Model 2", sub: "BUY / HOLD / SELL · Per-stock · 67 features" },
+    { id: "model3" as const, label: "Risk Forecast", sub: "Will volatility rise? · Reliable edge" },
+    { id: "model1" as const, label: "Model 1", sub: "UP / DOWN · Global model" },
+    { id: "model2" as const, label: "Model 2", sub: "BUY / HOLD / SELL · Pooled model" },
   ];
 
   return (
@@ -390,9 +474,11 @@ export default function InsightsPage() {
           <h1 style={{ fontSize: "1.5rem", fontWeight: 700, margin: 0 }}>AI Insights</h1>
         </div>
         <p style={{ fontSize: "0.875rem", color: "var(--color-text-3)", margin: 0 }}>
-          XGBoost models trained on 10 years of NSE data · 10 Indian stocks
+          XGBoost models trained on 2012 to 2026 NSE data · 10 Indian stocks · scored on a held-out test period
         </p>
       </div>
+
+      <PerformanceNote perf={perf} />
 
       {/* Model tabs */}
       <div style={{ display: "flex", gap: "0.75rem", marginBottom: "1.75rem" }}>
@@ -419,7 +505,7 @@ export default function InsightsPage() {
       </div>
 
       {/* Tab content */}
-      {activeTab === "model2" ? <Model2Tab /> : <Model1Tab />}
+      {activeTab === "model3" ? <Model3Tab perf={perf} /> : activeTab === "model2" ? <Model2Tab perf={perf} /> : <Model1Tab />}
 
       {/* Disclaimer */}
       <div style={{ marginTop: "1.5rem", display: "flex", gap: "0.5rem", fontSize: "0.75rem", color: "var(--color-text-3)", padding: "0.875rem 1rem", background: "var(--color-bg-elevated)", border: "1px solid var(--color-border)", borderRadius: "var(--radius-lg)" }}>
