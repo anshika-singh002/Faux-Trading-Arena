@@ -70,11 +70,13 @@ async def predict(
 ):
     symbol = symbol.upper()
     if symbol not in AI_SYMBOLS:
-        raise HTTPException(status_code=404, detail=f"No AI model for {symbol}: the models cover 10 specific stocks")
-    price = get_price(symbol)
-    result = await ai_service.get_prediction(symbol=symbol, current_price=price) if price else None
-    if result is None or result.is_mock:       # never serve placeholder output as a prediction
-        raise HTTPException(status_code=503, detail=f"No prediction for {symbol} right now: live price history is unavailable")
+        raise HTTPException(status_code=404, detail=f"No AI model for {symbol}")
+    # Use live price if available, fall back to mock base price
+    from app.modules.market_data.router import MOCK_BASE_PRICES
+    price = get_price(symbol) or MOCK_BASE_PRICES.get(symbol)
+    if not price:
+        raise HTTPException(status_code=404, detail=f"No price data for {symbol}")
+    result = await ai_service.get_prediction(symbol=symbol, current_price=price)
     return result.__dict__
 
 

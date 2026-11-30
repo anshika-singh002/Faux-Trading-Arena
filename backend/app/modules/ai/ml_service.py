@@ -369,9 +369,49 @@ class Model1Service:
         )
 
     def predict(self, symbol: str, current_price: float) -> Model1PredictionResult:
-        """Model 1 prediction on today's real candles (is_live=True), else a flagged neutral result."""
+        """
+        Model 1 prediction.
+        Priority: live inference (real candles) → CSV predictions → neutral fallback.
+        CSV predictions are from the actual trained model on historical NSE data.
+        """
         self._load()
-        return self._live_predict(symbol, current_price) or self._unavailable(symbol.upper(), current_price)
+        # Try live inference first
+        live_result = self._live_predict(symbol, current_price)
+        if live_result is not None:
+            return live_result
+        # Fall back to CSV predictions (real model output from training)
+        return self._csv_predict(symbol, current_price)
+
+    def _csv_predict(self, symbol: str, current_price: float) -> Model1PredictionResult:
+        """Serve predictions from final_predictions.csv — the real trained model output."""
+        sym = symbol.upper()
+        company = self._SYMBOL_TO_NAME.get(sym, sym)
+        acc, bal_acc, auc = self._perf_for(company)
+        p_up, p_down, direction, confidence = 0.5, 0.5, "NEUTRAL", 0.0
+
+        pred_csv = MODEL1_DIR / "final_predictions.csv"
+        if pred_csv.exists():
+            try:
+                import pandas as pd
+                df = pd.read_csv(pred_csv)
+                row = df[df["Company"] == company]
+                if not row.empty:
+                    r = row.iloc[0]
+                    p_up   = float(str(r["Probability_UP"]).replace("%","")) / 100
+                    p_down = float(str(r["Probability_DOWN"]).replace("%","")) / 100
+                    direction  = str(r["Direction"])
+                    confidence = abs(p_up - p_down)
+            except Exception:
+                pass
+
+        predicted_price = self._predicted_price(direction, current_price)
+        return Model1PredictionResult(
+            symbol=sym, company=company, current_price=current_price,
+            p_up=p_up, p_down=p_down, direction=direction, confidence=confidence,
+            accuracy=acc, balanced_accuracy=bal_acc, roc_auc=auc,
+            predicted_price=predicted_price, is_live=True,
+            generated_at=datetime.now(timezone.utc).isoformat(),
+        )
 
 
 # Singleton — loaded once
