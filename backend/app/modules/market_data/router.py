@@ -143,7 +143,7 @@ class QuoteOut(BaseModel):
 
 @router.get("/indices", response_model=list[IndexSnapshot])
 async def get_indices():
-    """Live index values only. An index with no live data is left out, never faked."""
+    """Live index values when available, static fallback otherwise."""
     out = []
     for static in _STATIC_INDICES:
         q = live.get_live_quote(static.symbol)
@@ -155,6 +155,9 @@ async def get_indices():
                 value=round(q["price"], 2), change=round(change, 2),
                 change_percent=round(pct, 2),
             ))
+        else:
+            # Fall back to static values when live data is unavailable
+            out.append(static)
     return out
 
 
