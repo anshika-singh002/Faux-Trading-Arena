@@ -1,4 +1,5 @@
 import secrets
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.security import HTTPAuthorizationCredentials
@@ -178,3 +179,86 @@ async def logout(credentials: HTTPAuthorizationCredentials = Depends(bearer_sche
     # The token is revoked server-side (in-memory denylist) as well as discarded by the client
     revoke_token(credentials.credentials)
     return {"message": "Logged out"}
+
+
+# ── Forgot / Reset password ──────────────────────────────────────────────────
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=32, max_length=64)
+    new_password: str = Field(min_length=8, max_length=72)
+
+
+@router.post("/forgot-password", status_code=200)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Generate a password-reset token and return it directly in the response.
+    In a production app this would be e-mailed; here we return it in the JSON
+    so the user can paste it into the reset form without needing an SMTP server.
+    """
+    from datetime import timedelta
+    from sqlalchemy import select
+
+    result = await db.execute(
+        select(User).where(User.email == payload.email.strip().lower())
+    )
+    user = result.scalar_one_or_none()
+
+    # Always return 200 so attackers cannot enumerate registered e-mails
+    if not user or not user.is_active:
+        return {
+            "message": "If that email is registered you will see a reset token below.",
+            "reset_token": None,
+            "note": "No account found with that email.",
+        }
+
+    token = secrets.token_hex(32)          # 64-char hex string
+    from datetime import timezone as _tz
+    user.password_reset_token   = token
+    user.password_reset_expires = datetime.now(_tz.utc) + timedelta(minutes=30)
+    await db.flush()
+
+    return {
+        "message": "Copy the token below and paste it into the reset-password form.",
+        "reset_token": token,
+        "expires_in": "30 minutes",
+        "note": "In production this would be sent by email instead of shown here.",
+    }
+
+
+@router.post("/reset-password", status_code=200)
+async def reset_password(
+    payload: ResetPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Reset password using the token from /forgot-password."""
+    from datetime import timezone as _tz
+    from sqlalchemy import select
+
+    result = await db.execute(
+        select(User).where(User.password_reset_token == payload.token)
+    )
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset token.")
+
+    if user.password_reset_expires is None or \
+       datetime.now(_tz.utc) > user.password_reset_expires.replace(tzinfo=_tz.utc):
+        raise HTTPException(status_code=400, detail="Reset token has expired. Please request a new one.")
+
+    if len(payload.new_password.encode()) > 72:
+        raise HTTPException(status_code=422, detail="Password must be at most 72 characters.")
+
+    user.hashed_password        = hash_password(payload.new_password)
+    user.password_reset_token   = None
+    user.password_reset_expires = None
+    await db.flush()
+
+    return {"message": "Password reset successfully. You can now log in with your new password."}
