@@ -706,3 +706,25 @@ export async function apiClearCoachHistory(): Promise<void> {
 export async function apiCoachChat(message: string, history: { role: string; content: string }[]): Promise<CoachReply> {
   return apiFetch<CoachReply>("/ai/chat", { method: "POST", body: { message, history, context: {} } });
 }
+
+// ── Forgot / Reset password ─────────────────────────────────
+
+export async function apiForgotPassword(email: string): Promise<{
+  message: string;
+  reset_token: string | null;
+  note?: string;
+}> {
+  return apiFetch("/auth/forgot-password", {
+    method: "POST",
+    body: { email },
+    auth: false,
+  });
+}
+
+export async function apiResetPassword(token: string, new_password: string): Promise<{ message: string }> {
+  return apiFetch("/auth/reset-password", {
+    method: "POST",
+    body: { token, new_password },
+    auth: false,
+  });
+}

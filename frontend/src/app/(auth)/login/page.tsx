@@ -127,6 +127,9 @@ export default function LoginPage() {
               <label style={{ fontSize: "0.8125rem", fontWeight: 500, color: "var(--color-text-2)" }}>
                 Password
               </label>
+              <Link href="/forgot-password" style={{ fontSize: "0.8125rem", color: "var(--color-brand)", textDecoration: "none" }}>
+                Forgot password?
+              </Link>
             </div>
             <div style={{ position: "relative" }}>
               <input
