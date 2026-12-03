@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # Redis
     REDIS_URL: str = "redis://localhost:6379/0"
 
-    # CORS
+    # CORS — add your machine's IP to this list if accessing from another device on the network
     CORS_ORIGINS: List[str] = [
         "http://localhost:3000",
         "http://localhost:3001",

@@ -36,6 +36,20 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000), create an account, and start trading.
 
+### Accessing from another device on the same network
+
+1. Find your machine's IP: run `ipconfig` (Windows) and note the IPv4 address (e.g. `192.168.1.10`)
+2. Create `frontend/.env.local` with:
+   ```
+   NEXT_PUBLIC_API_URL=http://YOUR_IP:8000/api/v1
+   ```
+3. Add your IP to `CORS_ORIGINS` in `backend/.env`:
+   ```
+   CORS_ORIGINS=["http://localhost:3000","http://YOUR_IP:3000"]
+   ```
+4. Restart both servers
+5. Open `http://YOUR_IP:3000` on the other device
+
 ## Retraining the AI models
 
 ```bash
