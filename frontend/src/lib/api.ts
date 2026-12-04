@@ -272,7 +272,7 @@ export interface PortfolioSummary {
 }
 
 export async function apiGetPortfolio(): Promise<PortfolioSummary> {
-  return apiFetch<PortfolioSummary>("/portfolio/");
+  return apiFetch<PortfolioSummary>("/portfolio");
 }
 
 export interface PortfolioHistoryPoint {
@@ -462,7 +462,7 @@ export interface NotificationOut {
 }
 
 export async function apiGetNotifications(): Promise<NotificationOut[]> {
-  return apiFetch<NotificationOut[]>("/notifications/");
+  return apiFetch<NotificationOut[]>("/notifications");
 }
 
 export async function apiMarkNotificationRead(id: string): Promise<void> {
@@ -594,7 +594,7 @@ export interface LeaderboardRow {
 }
 
 export async function apiGetLeaderboard(): Promise<LeaderboardRow[]> {
-  return apiFetch<LeaderboardRow[]>("/leaderboard/");
+  return apiFetch<LeaderboardRow[]>("/leaderboard");
 }
 
 // ── Strategies & backtesting ────────────────────────────────
@@ -611,7 +611,7 @@ export interface StrategyRow {
 }
 
 export async function apiListStrategies(): Promise<StrategyRow[]> {
-  return apiFetch<StrategyRow[]>("/strategies/");
+  return apiFetch<StrategyRow[]>("/strategies");
 }
 
 export async function apiCreateStrategy(payload: {
@@ -620,7 +620,7 @@ export async function apiCreateStrategy(payload: {
   symbol?: string;
   rules: Array<Record<string, unknown>>;
 }): Promise<StrategyRow> {
-  return apiFetch<StrategyRow>("/strategies/", { method: "POST", body: payload });
+  return apiFetch<StrategyRow>("/strategies", { method: "POST", body: payload });
 }
 
 export async function apiDeleteStrategy(id: string): Promise<void> {
@@ -663,7 +663,7 @@ export async function apiRunBacktest(payload: {
   slippage_percent: number;
   benchmark_symbol: string;
 }): Promise<BacktestApiResult> {
-  return apiFetch<BacktestApiResult>("/backtesting/", { method: "POST", body: payload });
+  return apiFetch<BacktestApiResult>("/backtesting", { method: "POST", body: payload });
 }
 
 // ── Profile & portfolio reset ───────────────────────────────
