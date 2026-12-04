@@ -5,7 +5,10 @@
 // Thin wrapper around fetch with JWT auth + base URL handling.
 // ============================================================
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+// Relative URL — requests go to the same host the browser loaded the page from.
+// Next.js rewrites /api/v1/* → http://localhost:8000/api/v1/* on the server side.
+// This means it works on localhost, LAN IP, or any other machine without any config.
+const API_BASE = "/api/v1";
 
 // Token helpers — read/write from localStorage so they survive page refreshes.
 // auth-store.ts also mirrors these into Zustand for reactive UI.
