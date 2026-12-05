@@ -52,6 +52,7 @@ class PortfolioSummary(BaseModel):
     positions: list[PositionOut]
 
 
+@router.get("", response_model=PortfolioSummary, include_in_schema=False)
 @router.get("/", response_model=PortfolioSummary)
 async def get_portfolio(
     current_user: User = Depends(get_current_user),

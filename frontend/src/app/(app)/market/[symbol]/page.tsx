@@ -14,8 +14,9 @@ import { apiPlaceOrder, apiGetPortfolio, apiModel1PredictSymbol, apiGetRisk, typ
 import { useLiveMarket } from "@/lib/live-market";
 import { useAssets } from "@/lib/assets";
 import { useAuthStore } from "@/lib/auth-store";
+import { calculateTradeImpact } from "@/lib/trade-impact";
 
-function KeyStatRow({ label, value }: { label: string; value: string }) {
+function KeyStatRow({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
   return (
     <div style={{
       display: "flex",
@@ -25,7 +26,7 @@ function KeyStatRow({ label, value }: { label: string; value: string }) {
       borderBottom: "1px solid var(--color-border-dim)",
     }}>
       <span style={{ fontSize: "0.8125rem", color: "var(--color-text-3)" }}>{label}</span>
-      <span style={{ fontSize: "0.8125rem", fontFamily: "var(--font-mono)", fontWeight: 500, color: "var(--color-text)" }}>{value}</span>
+      <span style={{ fontSize: "0.8125rem", fontFamily: "var(--font-mono)", fontWeight: 500, color: valueColor ?? "var(--color-text)" }}>{value}</span>
     </div>
   );
 }
@@ -45,21 +46,38 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
   const [liveCash, setLiveCash]     = useState<number>(user?.virtualBalance ?? 0);
   const [liveQty, setLiveQty]       = useState<number>(0);
   const [liveAvgCost, setLiveAvgCost] = useState<number>(0);
-  const [portfolioLoaded, setPortfolioLoaded] = useState(false);
+  const [liveCostBasis, setLiveCostBasis] = useState<number>(0);
+  const [portfolioLoadedSymbol, setPortfolioLoadedSymbol] = useState<string | null>(null);
+  const [portfolioErrorSymbol, setPortfolioErrorSymbol] = useState<string | null>(null);
+  const [portfolioErrorMessage, setPortfolioErrorMessage] = useState<string | null>(null);
   // AI signal for this stock
   const [aiDirection, setAiDirection] = useState<string | null>(null);
   const [aiWarningDismissed, setAiWarningDismissed] = useState(false);
   // Rules-based risk report from the stock's real price history
   const [risk, setRisk] = useState<RiskReport | null>(null);
+  const portfolioLoaded = portfolioLoadedSymbol === symbol;
+  const portfolioError = portfolioErrorSymbol === symbol;
+  const portfolioReady = portfolioLoaded && !portfolioError;
 
   // Load live portfolio + AI prediction on mount
   useEffect(() => {
+    let active = true;
     apiGetPortfolio().then((p) => {
+      if (!active) return;
       setLiveCash(p.cash);
       const pos = p.positions.find(px => px.symbol === symbol);
-      if (pos) { setLiveQty(pos.quantity); setLiveAvgCost(pos.avg_cost); }
-      setPortfolioLoaded(true);
-    }).catch(() => setPortfolioLoaded(true));
+      setLiveQty(pos?.quantity ?? 0);
+      setLiveAvgCost(pos?.avg_cost ?? 0);
+      setLiveCostBasis(pos?.cost_basis ?? 0);
+      setPortfolioErrorSymbol(null);
+      setPortfolioErrorMessage(null);
+      setPortfolioLoadedSymbol(symbol);
+    }).catch((err: unknown) => {
+      if (!active) return;
+      setPortfolioErrorSymbol(symbol);
+      setPortfolioErrorMessage(err instanceof Error ? err.message : "Could not load your portfolio.");
+      setPortfolioLoadedSymbol(symbol);
+    });
 
     // Fetch Model 1 prediction silently
     apiModel1PredictSymbol(symbol).then((r) => {
@@ -68,11 +86,12 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
 
     // Rules-based risk check on the stock's real price history
     apiGetRisk(symbol).then(setRisk).catch(() => setRisk(null));
+    return () => { active = false; };
   }, [symbol]);
 
   // Show "best time to sell" if user holds this stock AND it's up today
   const stockIsUpToday = (quotes[symbol]?.changePercent ?? 0) > 0;
-  const showSellHint = side === "sell" && liveQty > 0 && stockIsUpToday;
+  const showSellHint = side === "sell" && portfolioReady && liveQty > 0 && stockIsUpToday;
 
   // Warn before any buy that history says may lose money, or when the check could not run
   const showBuyWarning = side === "buy" && (aiDirection === "DOWN" || risk?.level === "high");
@@ -91,13 +110,22 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
     else setStep("confirm");
   }
 
-  const quantity = parseFloat(qty) || 0;
-  const price = orderType === "market" ? currentPrice : parseFloat(limitPrice) || currentPrice;
-  const total = quantity * price;
-  const fee   = total * 0.001;
-  const canAfford = side === "buy" ? (total + fee) <= liveCash : true;
-  const canSell   = side === "sell" ? liveQty >= quantity : true;
-  const canProceed = quantity > 0 && canAfford && canSell;
+  const quantity = Number(qty) || 0;
+  const price = orderType === "market" ? currentPrice : parseFloat(limitPrice);
+  const impact = calculateTradeImpact({
+    side,
+    quantity,
+    price,
+    currentPrice,
+    cashBalance: liveCash,
+    heldQuantity: liveQty,
+    costBasis: liveCostBasis,
+  });
+  const total = impact.total ?? 0;
+  const fee = impact.fee ?? 0;
+  const canAfford = side === "buy" ? !impact.insufficientCash && impact.cashAfter !== null : true;
+  const canSell = side === "sell" ? !impact.insufficientShares && impact.sharesAfter !== null : true;
+  const canProceed = impact.validQuantity && impact.validPrice && impact.validPortfolio && canAfford && canSell;
   // A limit already met by the current price fills straight away: a sell limit is not a stop-loss
   const fillsAtOnce = orderType === "limit" && quantity > 0 && parseFloat(limitPrice) > 0 &&
     (side === "buy" ? parseFloat(limitPrice) >= currentPrice : parseFloat(limitPrice) <= currentPrice);
@@ -127,6 +155,7 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
       const pos = updated.positions.find(px => px.symbol === symbol);
       setLiveQty(pos?.quantity ?? 0);
       setLiveAvgCost(pos?.avg_cost ?? 0);
+      setLiveCostBasis(pos?.cost_basis ?? 0);
       setPlaced(result);
       setStep("done");
     } catch (err: unknown) {
@@ -391,7 +420,7 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
           <button onClick={() => setQty((v) => Math.max(1, (parseFloat(v)||1)-1).toString())} style={{ background: "var(--color-surface-2)", border: "1px solid var(--color-border)", borderRadius: 6, padding: "6px 10px", cursor: "pointer", color: "var(--color-text-2)" }}>
             <Minus size={12} />
           </button>
-          <input type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} className="input-base" style={{ textAlign: "center", fontFamily: "var(--font-mono)", fontWeight: 600, fontSize: "1rem" }} />
+          <input type="number" min={0.0001} max={1_000_000_000} step={0.0001} value={qty} onChange={(e) => setQty(e.target.value)} className="input-base" style={{ textAlign: "center", fontFamily: "var(--font-mono)", fontWeight: 600, fontSize: "1rem" }} />
           <button onClick={() => setQty((v) => ((parseFloat(v)||0)+1).toString())} style={{ background: "var(--color-surface-2)", border: "1px solid var(--color-border)", borderRadius: 6, padding: "6px 10px", cursor: "pointer", color: "var(--color-text-2)" }}>
             <Plus size={12} />
           </button>
@@ -402,30 +431,62 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
       {orderType === "limit" && (
         <div style={{ marginBottom: "0.875rem" }}>
           <label style={{ fontSize: "0.75rem", color: "var(--color-text-3)", display: "block", marginBottom: 6, fontWeight: 500 }}>Limit Price (₹)</label>
-          <input type="number" value={limitPrice} onChange={(e) => setLimitPrice(e.target.value)} className="input-base" style={{ fontFamily: "var(--font-mono)" }} />
+          <input type="number" min={0.0001} max={100_000_000} step={0.0001} value={limitPrice} onChange={(e) => setLimitPrice(e.target.value)} className="input-base" style={{ fontFamily: "var(--font-mono)" }} />
         </div>
       )}
 
-      {/* Summary box */}
-      <div style={{ background: "var(--color-bg-elevated)", borderRadius: "var(--radius-md)", padding: "0.75rem", marginBottom: "0.875rem", fontSize: "0.8125rem" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-          <span style={{ color: "var(--color-text-3)" }}>{quantity} × {formatCurrency(price)}</span>
-          <span style={{ fontFamily: "var(--font-mono)", fontWeight: 600 }}>{formatCurrency(total)}</span>
+      {/* Trade impact estimate */}
+      <div aria-live="polite" style={{ background: "var(--color-bg-elevated)", borderRadius: "var(--radius-md)", padding: "0.75rem", marginBottom: "0.875rem", fontSize: "0.8125rem" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", marginBottom: 4 }}>
+          <strong>Trade impact estimate</strong>
+          <span style={{ color: "var(--color-warning)", fontSize: "0.625rem", fontWeight: 700, letterSpacing: "0.06em" }}>ESTIMATE</span>
         </div>
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-          <span style={{ color: "var(--color-text-3)" }}>Fee (0.1%)</span>
-          <span style={{ fontFamily: "var(--font-mono)" }}>{formatCurrency(fee)}</span>
+        <div style={{ color: "var(--color-text-3)", fontSize: "0.6875rem", lineHeight: 1.45, marginBottom: "0.375rem" }}>
+          Based on the displayed price and 0.1% fee. Market fill prices can differ; this is not a profit forecast.
         </div>
-        <div style={{ display: "flex", justifyContent: "space-between", paddingTop: "0.5rem", borderTop: "1px solid var(--color-border-dim)" }}>
-          <span style={{ fontWeight: 500 }}>Cash Available</span>
-          <span style={{ fontFamily: "var(--font-mono)", fontWeight: 600, color: canAfford ? "var(--color-text)" : "var(--color-negative)" }}>
-            {portfolioLoaded ? formatCurrency(liveCash) : "…"}
-          </span>
-        </div>
+        <KeyStatRow label="Current stock price" value={Number.isFinite(currentPrice) && currentPrice > 0 ? formatCurrency(currentPrice) : "Unavailable"} />
+        <KeyStatRow label={orderType === "market" ? "Estimated trade price" : "Limit price"} value={impact.price !== null ? formatCurrency(impact.price) : "—"} />
+        <KeyStatRow label="Quantity selected" value={impact.validQuantity ? `${impact.quantity} shares` : "—"} />
+        <KeyStatRow label={side === "buy" ? "Estimated purchase cost (incl. fee)" : "Estimated sale proceeds (after fee)"} value={impact.total !== null && impact.fee !== null ? formatCurrency(side === "buy" ? impact.total + impact.fee : impact.total - impact.fee) : "—"} />
+        <KeyStatRow label="Estimated fee (0.1%)" value={impact.fee !== null ? formatCurrency(impact.fee) : "—"} />
+        <KeyStatRow label="Cash before trade" value={portfolioReady ? formatCurrency(liveCash) : "—"} />
+        {side === "buy" ? (
+          <>
+            <KeyStatRow label="Cash after purchase" value={portfolioReady && impact.cashAfter !== null ? formatCurrency(impact.cashAfter) : "—"} valueColor={impact.insufficientCash ? "var(--color-negative)" : undefined} />
+            <KeyStatRow label="Shares held after purchase" value={portfolioReady && impact.sharesAfter !== null ? `${impact.sharesAfter}` : "—"} />
+            <KeyStatRow label="Updated average buying price" value={portfolioReady && impact.averageCostAfter !== null ? formatCurrency(impact.averageCostAfter) : "—"} />
+            <KeyStatRow
+              label="Est. unrealized P&L after purchase"
+              value={portfolioReady && impact.unrealizedPnl !== null ? formatCurrency(impact.unrealizedPnl) : "—"}
+              valueColor={impact.unrealizedPnl === null || impact.unrealizedPnl === 0 ? undefined : impact.unrealizedPnl > 0 ? "var(--color-positive)" : "var(--color-negative)"}
+            />
+          </>
+        ) : (
+          <>
+            <KeyStatRow label="Original average buying price" value={portfolioReady && liveQty > 0 ? formatCurrency(liveAvgCost) : "—"} />
+            <KeyStatRow
+              label="Est. realized P&L on sale"
+              value={portfolioReady && impact.realizedPnl !== null ? formatCurrency(impact.realizedPnl) : "—"}
+              valueColor={impact.realizedPnl === null || impact.realizedPnl === 0 ? undefined : impact.realizedPnl > 0 ? "var(--color-positive)" : "var(--color-negative)"}
+            />
+            <KeyStatRow label="Shares remaining after sale" value={portfolioReady && impact.sharesAfter !== null ? `${impact.sharesAfter}` : "—"} />
+            <KeyStatRow label="Cash after sale" value={portfolioReady && !impact.insufficientShares && impact.cashAfter !== null ? formatCurrency(impact.cashAfter) : "—"} />
+          </>
+        )}
+        {portfolioError && (
+          <div style={{ color: "var(--color-negative)", fontSize: "0.6875rem", marginTop: "0.5rem" }}>
+            Portfolio data is unavailable; account impact cannot be estimated. {portfolioErrorMessage}
+          </div>
+        )}
+        {!portfolioLoaded && (
+          <div style={{ color: "var(--color-text-3)", fontSize: "0.6875rem", marginTop: "0.5rem" }}>
+            Loading your current balance and holdings…
+          </div>
+        )}
       </div>
 
       {/* Current position */}
-      {liveQty > 0 && (
+      {portfolioReady && liveQty > 0 && (
         <div style={{ fontSize: "0.75rem", color: "var(--color-text-3)", marginBottom: "0.875rem", padding: "0.625rem", background: "var(--color-surface-2)", borderRadius: "var(--radius-md)" }}>
           <div style={{ display: "flex", justifyContent: "space-between" }}>
             <span>Your Position</span>
@@ -435,12 +496,22 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
       )}
 
       {/* Inline errors */}
-      {!canAfford && side === "buy" && quantity > 0 && (
+      {qty.trim() !== "" && !impact.validQuantity && (
+        <div role="alert" style={{ fontSize: "0.75rem", color: "var(--color-negative)", marginBottom: "0.625rem", display: "flex", gap: 5, alignItems: "center" }}>
+          <AlertTriangle size={12} /> Enter a quantity from 0.0001 to 1,000,000,000 shares; estimates round to 4 decimals.
+        </div>
+      )}
+      {!impact.validPrice && orderType === "limit" && (
+        <div role="alert" style={{ fontSize: "0.75rem", color: "var(--color-negative)", marginBottom: "0.625rem", display: "flex", gap: 5, alignItems: "center" }}>
+          <AlertTriangle size={12} /> Enter a valid limit price.
+        </div>
+      )}
+      {impact.insufficientCash && side === "buy" && (
         <div style={{ fontSize: "0.75rem", color: "var(--color-negative)", marginBottom: "0.625rem", display: "flex", gap: 5, alignItems: "center" }}>
           <AlertTriangle size={12} /> Insufficient cash. Need {formatCurrency(total + fee)}.
         </div>
       )}
-      {!canSell && side === "sell" && quantity > 0 && (
+      {impact.insufficientShares && side === "sell" && (
         <div style={{ fontSize: "0.75rem", color: "var(--color-negative)", marginBottom: "0.625rem", display: "flex", gap: 5, alignItems: "center" }}>
           <AlertTriangle size={12} /> You only hold {liveQty} shares.
         </div>

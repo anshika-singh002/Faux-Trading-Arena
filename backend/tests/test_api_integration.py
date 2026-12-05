@@ -91,6 +91,52 @@ async def test_new_account_shows_zero_return(client):
     assert p["total_return_percent"] == pytest.approx(0.0)
 
 
+async def test_login_token_fetches_portfolio_through_frontend_path(client):
+    credentials = {
+        "email": "login-portfolio@example.com",
+        "username": "login_portfolio",
+        "display_name": "Login Portfolio",
+        "password": "correct-horse-battery",
+    }
+    registered = await client.post("/api/v1/auth/register", json=credentials)
+    assert registered.status_code == 201, registered.text
+    login = await client.post("/api/v1/auth/login", json={
+        "email": credentials["email"],
+        "password": credentials["password"],
+    })
+    assert login.status_code == 200, login.text
+
+    response = await client.get(
+        "/api/v1/portfolio",
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["positions"] == []
+    assert response.json()["cash"] == pytest.approx(10_000_000.0)
+
+
+async def test_portfolio_paths_are_authenticated_and_scoped_to_user(client):
+    assert (await client.get("/api/v1/portfolio")).status_code == 403
+    assert (await client.get(
+        "/api/v1/portfolio",
+        headers={"Authorization": "Bearer invalid.token.value"},
+    )).status_code == 401
+
+    alice, bob = await signup(client, "portfolio_alice"), await signup(client, "portfolio_bob")
+    quote("TCS", 2000.0)
+    placed = await client.post("/api/v1/trading/order", json=order("TCS", qty=5), headers=alice)
+    assert placed.status_code == 201, placed.text
+
+    for path in ("/api/v1/portfolio", "/api/v1/portfolio/"):
+        alice_response = await client.get(path, headers=alice)
+        bob_response = await client.get(path, headers=bob)
+        assert alice_response.status_code == 200, alice_response.text
+        assert bob_response.status_code == 200, bob_response.text
+        assert alice_response.json()["positions"][0]["symbol"] == "TCS"
+        assert alice_response.json()["positions"][0]["quantity"] == pytest.approx(5)
+        assert bob_response.json()["positions"] == []
+
+
 # ── 2. live prices drive P&L ────────────────────────────────────────────────
 
 async def test_portfolio_value_follows_live_price(client):
