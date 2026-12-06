@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard, BarChart2, Briefcase, List,
   ArrowLeftRight, TrendingUp, FlaskConical, Cpu,
-  MessageSquare, Trophy, User, BookMarked, LogOut, Newspaper, Compass,
+  MessageSquare, Trophy, User, BookMarked, BookOpen, LogOut, Newspaper, Compass,
 } from "lucide-react";
 import { useAuthStore } from "@/lib/auth-store";
 import { formatCurrency } from "@/lib/format";
@@ -44,6 +44,7 @@ const NAV_COMMUNITY: NavItem[] = [
 const NAV_USER: NavItem[] = [
   { label: "Profile",      href: "/profile",      icon: <User size={18} /> },
   { label: "Learn",        href: "/learn",        icon: <BookMarked size={18} /> },
+  { label: "User Manual",  href: "/manual",       icon: <BookOpen size={18} /> },
 ];
 
 function NavSection({

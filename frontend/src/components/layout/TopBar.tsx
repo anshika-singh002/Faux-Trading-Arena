@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, Bell, X, TrendingUp, TrendingDown } from "lucide-react";
+import { Search, Bell, X, TrendingUp, TrendingDown, BookOpen } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { useAssets, searchAssets } from "@/lib/assets";
 import { useLiveMarket } from "@/lib/live-market";
@@ -323,6 +323,22 @@ export function TopBar() {
               : `${status === "live" ? (marketOpen === false ? "Last close" : "Live") : "Offline, last update"} ${lastUpdated ? new Date(lastUpdated).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST" : "none"}`}
           </span>
         </div>
+
+        {/* Mobile User Manual shortcut (desktop uses Sidebar) */}
+        <Link
+          href="/manual"
+          className="flex lg:hidden"
+          aria-label="User Manual"
+          title="User Manual"
+          style={{
+            color: "var(--color-text-2)",
+            padding: "0.375rem",
+            borderRadius: "var(--radius-md)",
+            alignItems: "center",
+          }}
+        >
+          <BookOpen size={18} />
+        </Link>
 
         {/* Notifications */}
         <div style={{ position: "relative" }}>

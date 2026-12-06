@@ -50,3 +50,6 @@ backend/faux_trading.db.*
 
 # Generated advisor cache
 .cache/
+
+# Root Python virtual environment
+.venv/
