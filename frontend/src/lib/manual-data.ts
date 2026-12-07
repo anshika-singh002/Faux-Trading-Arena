@@ -214,7 +214,7 @@ export const MANUAL_TOPICS: ManualTopic[] = [
       {
         title: "Recover a forgotten password",
         description:
-          "Click Forgot password? on the Login page, enter your email, and click Request reset. Ask the server administrator for the token, then enter it on the Reset Password page.",
+          "Click Forgot password? on the Login page, enter your email, and click Request reset. The token is emailed to you; an address with no account gets an email saying so (if the server has no email set up, ask its administrator). Enter it on the Reset Password page.",
       },
     ],
     uiElements: [

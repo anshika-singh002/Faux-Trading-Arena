@@ -2,13 +2,14 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.database import get_db
+from app.core.mailer import email_configured, send_no_account_notice, send_reset_token
 from app.core.ratelimit import auth_rate_limit
 from app.core.security import (
     create_access_token, verify_password, hash_password, get_current_user, bearer_scheme, revoke_token,
@@ -204,13 +205,15 @@ class ResetPasswordRequest(BaseModel):
 @router.post("/forgot-password", status_code=200, dependencies=[Depends(auth_rate_limit)])
 async def forgot_password(
     payload: ForgotPasswordRequest,
+    background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Generate a password-reset token and write it to the server log.
-    There is no e-mail delivery yet, so whoever runs the server passes the token on.
+    Generate a password-reset token and email it to the account's owner. With no email
+    account configured it goes to the server log, for whoever runs the server to pass on.
     It is never returned to the requester: that would let anyone who knows an
     e-mail address take over the account. The reply is the same for every address.
+    With email configured, an address that has no account is mailed a notice saying so.
     """
     user = await UserService.get_by_email(db, payload.email)
 
@@ -219,8 +222,17 @@ async def forgot_password(
         user.password_reset_token   = token
         user.password_reset_expires = datetime.now(timezone.utc) + timedelta(minutes=30)
         await db.flush()
-        logger.warning("Password reset token for %s (valid 30 minutes): %s", user.email, token)
+        if email_configured():
+            # After the response, so its timing does not reveal whether the address exists
+            background.add_task(send_reset_token, user.email, token)
+        else:
+            logger.warning("Password reset token for %s (valid 30 minutes): %s", user.email, token)
+    elif not user and payload.email.lower() != DEMO_EMAIL and email_configured():
+        background.add_task(send_no_account_notice, payload.email)
 
+    if email_configured():
+        return {"message": "We have sent an email to that address. If it has an account, the email "
+                           "contains a reset token. Check your inbox and spam folder."}
     return {"message": "If that email is registered, a reset token has been issued. "
                        "Ask the server administrator for it."}
 

@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     COACH_RATE_LIMIT_PER_MINUTE: int = 8              # AI messages per user (0 = off)
     COACH_DAILY_LIMIT: int = 100
 
+    # Email for password-reset tokens. Leave the password empty to print tokens in the server log instead.
+    SMTP_HOST: str = ""                               # Gmail: smtp.gmail.com
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""                               # the address the app sends from
+    SMTP_PASSWORD: str = ""                           # Gmail: an app password, not the account password
+
     # GNews API — free tier: 100 req/day — https://gnews.io
     GNEWS_API_KEY: str = ""
 

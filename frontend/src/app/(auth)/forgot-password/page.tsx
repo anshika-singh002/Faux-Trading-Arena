@@ -10,13 +10,15 @@ export default function ForgotPasswordPage() {
   const [loading,   setLoading]   = useState(false);
   const [error,     setError]     = useState("");
   const [submitted, setSubmitted] = useState(false);
+  const [message,   setMessage]   = useState("");
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
     setLoading(true);
     try {
-      await apiForgotPassword(email);
+      const res = await apiForgotPassword(email);
+      setMessage(res.message);   // says whether to look in the inbox or ask the administrator
       setSubmitted(true);
     } catch {
       setError("Something went wrong. Please try again.");
@@ -100,8 +102,7 @@ export default function ForgotPasswordPage() {
               <CheckCircle size={48} style={{ color: "var(--color-positive)", margin: "0 auto 1rem", display: "block" }} />
               <h1 style={{ fontSize: "1.25rem", fontWeight: 700, marginBottom: "0.375rem" }}>Request received</h1>
               <p style={{ color: "var(--color-text-3)", fontSize: "0.875rem" }}>
-                If that email is registered, a reset token has been issued. Ask the server
-                administrator for it, then enter it on the reset password page.
+                {message} Then enter the token on the reset password page.
               </p>
             </div>
 

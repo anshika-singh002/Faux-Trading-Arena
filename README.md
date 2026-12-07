@@ -94,6 +94,21 @@ python -m alembic revision --autogenerate -m "describe the change"
 Balances, prices, quantities and P&L are stored as exact scaled integers (`app/core/money.py`), never as
 floating point. Trade values round up on buys and down on sells.
 
+## Password reset emails
+
+To email reset tokens to users, set these in `backend/.env` and restart the backend:
+
+```
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=the-address-to-send-from@gmail.com
+SMTP_PASSWORD=its-app-password
+```
+
+For Gmail, turn on 2-Step Verification and create an app password at https://myaccount.google.com/apppasswords.
+An address with no account is emailed a notice saying so, without a token.
+Without these settings the token is printed in the backend terminal. Never commit `backend/.env`.
+
 ## AI coach chatbot
 
 A key is required for the backend to start (see Getting started). When the provider fails, the coach falls back to
