@@ -112,14 +112,10 @@ async def get_ohlcv(
     raise HTTPException(status_code=503, detail=f"Chart data for {symbol} is unavailable right now")
 
 
-_STATIC_INDICES = [
-    IndexSnapshot(name="NIFTY 50",    symbol="NIFTY",     value=22603.05, change=-173.35, change_percent=-0.76),
-    IndexSnapshot(name="SENSEX",      symbol="SENSEX",    value=72638.70, change=-432.18, change_percent=-0.59),
-    IndexSnapshot(name="NIFTY Bank",  symbol="BANKNIFTY", value=55055.55, change=-72.10,  change_percent=-0.13),
-    IndexSnapshot(name="NIFTY IT",    symbol="NIFTYIT",   value=27757.80, change=-377.80, change_percent=-1.34),
-    IndexSnapshot(name="India VIX",   symbol="INDIAVIX",  value=13.90,    change=0.29,    change_percent=2.13),
-    IndexSnapshot(name="USD/INR",     symbol="USDINR",    value=96.42,    change=0.15,    change_percent=0.16),
-]
+_INDICES = {
+    "NIFTY": "NIFTY 50", "SENSEX": "SENSEX", "BANKNIFTY": "NIFTY Bank",
+    "NIFTYIT": "NIFTY IT", "INDIAVIX": "India VIX", "USDINR": "USD/INR",
+}
 
 
 class QuoteOut(BaseModel):
@@ -143,21 +139,18 @@ class QuoteOut(BaseModel):
 
 @router.get("/indices", response_model=list[IndexSnapshot])
 async def get_indices():
-    """Live index values when available, static fallback otherwise."""
+    """Live index values only. An index with no live data is left out, never faked."""
     out = []
-    for static in _STATIC_INDICES:
-        q = live.get_live_quote(static.symbol)
+    for symbol, name in _INDICES.items():
+        q = live.get_live_quote(symbol)
         if q:
             change = q["price"] - q["previous_close"]
             pct = (change / q["previous_close"] * 100) if q["previous_close"] else 0.0
             out.append(IndexSnapshot(
-                name=static.name, symbol=static.symbol,
+                name=name, symbol=symbol,
                 value=round(q["price"], 2), change=round(change, 2),
                 change_percent=round(pct, 2),
             ))
-        else:
-            # Fall back to static values when live data is unavailable
-            out.append(static)
     return out
 
 

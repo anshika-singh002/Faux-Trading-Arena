@@ -28,6 +28,7 @@ export interface TradeImpact {
 }
 
 const FEE_RATE = 0.001;
+const SLIPPAGE_RATE = 0.0005;   // a market sell fills this much below the quote
 const MIN_ORDER_QUANTITY = 0.0001;
 const MAX_ORDER_QUANTITY = 1_000_000_000;
 
@@ -43,6 +44,11 @@ function roundTradeTotal(value: number, side: TradeSide): number {
   return (side === "buy"
     ? Math.ceil(scaled - tolerance)
     : Math.floor(scaled + tolerance)) / 100;
+}
+
+/** Would a market sell now return more than the shares cost? `averageCost` includes the buy fee. */
+export function saleWouldProfit(currentPrice: number, averageCost: number): boolean {
+  return averageCost > 0 && currentPrice * (1 - SLIPPAGE_RATE) * (1 - FEE_RATE) > averageCost;
 }
 
 export function calculateTradeImpact(input: TradeImpactInput): TradeImpact {

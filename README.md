@@ -13,6 +13,19 @@ A virtual stock trading simulator built for learning. You get ₹1 crore in fake
 
 ## Getting started
 
+### Required first: connect the AI Coach key
+
+**The backend will not start without an AI key.** The key is not in git: ask the project owner to send you the
+Groq key privately.
+
+1. In the `backend` folder, copy `.env.example` to `.env` (PowerShell: `Copy-Item .env.example .env`).
+2. In `backend/.env`, paste the key after `GROQ_API_KEY=` with no spaces or quotes, then save.
+3. Start the backend (below), or restart it if it is already running.
+4. Check it: open **AI Coach** and ask "Can I set a stop-loss here?". Setup is done only when the coach gives a
+   direct answer and the page no longer says "Basic mode".
+
+Never commit `backend/.env` or put the key in any other file.
+
 ### Backend
 
 ```bash
@@ -83,8 +96,8 @@ floating point. Trade values round up on buys and down on sells.
 
 ## AI coach chatbot
 
-The coach works without any setup (live data for stock, portfolio and market questions, plus short lessons). For a
-full conversation, put ONE key in `backend/.env` and restart the backend (the key stays on the server):
+A key is required for the backend to start (see Getting started). When the provider fails, the coach falls back to
+basic answers. It reads ONE key from `backend/.env` (the key stays on the server):
 
 - Groq: key from https://console.groq.com/keys as `GROQ_API_KEY=...` (model `GROQ_MODEL`, default
   `openai/gpt-oss-120b`). Its per-minute token limits are small, so a burst of questions can fall back to basic answers.
@@ -120,10 +133,10 @@ AI_MODE=mock                          # or "live" for external ML API
 GNEWS_API_KEY=                        # optional — adds live news with images
 SLIPPAGE_PERCENT=0.0005               # applied against the trader on market orders
 ENFORCE_MARKET_HOURS=false            # true: refuse market orders while the NSE is closed
-RATE_LIMIT_AUTH_PER_MINUTE=20         # login/register attempts per IP (0 = off)
+RATE_LIMIT_AUTH_PER_MINUTE=20         # sign-in attempts per account; 10x per address (0 = off)
 ```
 
-Set a long random `SECRET_KEY` before exposing the server (`openssl rand -hex 32`); the API logs a warning at startup if it is still a default.
+Set a long random `SECRET_KEY` before exposing the server (`openssl rand -hex 32`). If it is unset or a default, the API generates one in `backend/.secret_key`.
 
 ## Notes
 

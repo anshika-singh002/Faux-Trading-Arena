@@ -9,10 +9,9 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import asyncio
-import logging
 
 from app.core.config import settings
-from app.core.security import secret_key_is_weak
+from app.core.security import ensure_secret_key
 from app.modules.market_data import live as live_market
 from app.modules.trading import matcher as order_matcher
 from app.core.database import migrate_database
@@ -33,17 +32,15 @@ from app.modules.notifications.router import router as notifications_router
 from app.modules.advisor.router import router as advisor_router
 
 
-logger = logging.getLogger("faux.startup")
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
-    if secret_key_is_weak():
-        logger.warning(
-            "SECRET_KEY is a known default or too short: anyone can forge login tokens. "
-            "Set a long random SECRET_KEY (openssl rand -hex 32) before exposing this server."
+    if not (settings.GROQ_API_KEY.strip() or settings.GEMINI_API_KEY.strip()):
+        raise RuntimeError(
+            "AI Coach key missing. Put GROQ_API_KEY=<key> in backend/.env (copy .env.example if the file "
+            "is not there), then start again. Ask the project owner to send you the key privately."
         )
+    ensure_secret_key()
     await migrate_database()
     tasks = []
     if settings.LIVE_MARKET_DATA:

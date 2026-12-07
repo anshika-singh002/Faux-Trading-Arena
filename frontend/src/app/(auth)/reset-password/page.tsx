@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { TrendingUp, Eye, EyeOff, CheckCircle, ArrowLeft } from "lucide-react";
@@ -10,18 +10,13 @@ function ResetPasswordForm() {
   const router       = useRouter();
   const searchParams = useSearchParams();
 
-  const [token,     setToken]     = useState("");
+  const [token,     setToken]     = useState(() => searchParams.get("token") ?? "");
   const [password,  setPassword]  = useState("");
   const [confirm,   setConfirm]   = useState("");
   const [showPw,    setShowPw]    = useState(false);
   const [loading,   setLoading]   = useState(false);
   const [error,     setError]     = useState("");
   const [success,   setSuccess]   = useState(false);
-
-  useEffect(() => {
-    const t = searchParams.get("token");
-    if (t) setToken(t);
-  }, [searchParams]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -76,7 +71,7 @@ function ResetPasswordForm() {
           <input
             type="text"
             className="input-base"
-            placeholder="Paste token from forgot-password page"
+            placeholder="Paste the token you were given"
             value={token}
             onChange={(e) => setToken(e.target.value.trim())}
             required

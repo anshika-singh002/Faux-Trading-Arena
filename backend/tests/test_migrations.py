@@ -110,7 +110,7 @@ async def test_upgrading_a_float_database_keeps_the_data_exactly(tmp_path):
         assert name in orders_sql
     indexes = {r[0] for r in _query(path, "SELECT name FROM sqlite_master WHERE type='index'")}
     assert {"ix_users_email", "ix_orders_user_id", "ix_positions_symbol", "ix_transactions_user_id"} <= indexes
-    assert _query(path, "SELECT version_num FROM alembic_version") == [("0002_exact_money",)]
+    assert _query(path, "SELECT version_num FROM alembic_version") == [("0004_revoked_tokens",)]
 
     # the old database was backed up untouched
     (backup,) = tmp_path.glob("legacy.db.bak-*")

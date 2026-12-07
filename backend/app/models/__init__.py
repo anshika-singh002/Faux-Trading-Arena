@@ -7,9 +7,10 @@ from app.models.ai_model import AIInsight, AIConversation
 from app.models.notification import Notification
 from app.models.audit_log import AuditLog
 from app.models.snapshot import PortfolioSnapshot
+from app.models.revoked_token import RevokedToken
 
 __all__ = [
-    "PortfolioSnapshot",
+    "PortfolioSnapshot", "RevokedToken",
     "User", "Asset", "MarketPrice",
     "Order", "Transaction", "Position",
     "Strategy", "Backtest",

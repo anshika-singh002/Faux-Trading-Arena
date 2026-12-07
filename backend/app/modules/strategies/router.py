@@ -99,6 +99,7 @@ class StrategyOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+@router.get("", response_model=list[StrategyOut], include_in_schema=False)
 @router.get("/", response_model=list[StrategyOut])
 async def list_strategies(
     current_user: User = Depends(get_current_user),
@@ -110,6 +111,7 @@ async def list_strategies(
     return result.scalars().all()
 
 
+@router.post("", response_model=StrategyOut, status_code=201, include_in_schema=False)
 @router.post("/", response_model=StrategyOut, status_code=201)
 async def create_strategy(
     payload: StrategyCreate,

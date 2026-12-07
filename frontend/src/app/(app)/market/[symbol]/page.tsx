@@ -14,7 +14,7 @@ import { apiPlaceOrder, apiGetPortfolio, apiModel1PredictSymbol, apiGetRisk, typ
 import { useLiveMarket } from "@/lib/live-market";
 import { useAssets } from "@/lib/assets";
 import { useAuthStore } from "@/lib/auth-store";
-import { calculateTradeImpact } from "@/lib/trade-impact";
+import { calculateTradeImpact, saleWouldProfit } from "@/lib/trade-impact";
 
 function KeyStatRow({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
   return (
@@ -91,7 +91,8 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
 
   // Show "best time to sell" if user holds this stock AND it's up today
   const stockIsUpToday = (quotes[symbol]?.changePercent ?? 0) > 0;
-  const showSellHint = side === "sell" && portfolioReady && liveQty > 0 && stockIsUpToday;
+  const showSellHint = side === "sell" && portfolioReady && liveQty > 0 && stockIsUpToday
+    && saleWouldProfit(currentPrice, liveAvgCost);   // "lock in gains" only when there is a gain
 
   // Warn before any buy that history says may lose money, or when the check could not run
   const showBuyWarning = side === "buy" && (aiDirection === "DOWN" || risk?.level === "high");
@@ -517,7 +518,7 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
         </div>
       )}
 
-      {/* Sell hint — stock is up and user holds it */}
+      {/* Sell hint — stock is up today and selling would make money */}
       {showSellHint && (
         <div style={{
           background: "var(--color-positive-dim)", border: "1px solid var(--color-positive)",

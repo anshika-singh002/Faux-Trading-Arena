@@ -25,6 +25,7 @@ class NotificationOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+@router.get("", response_model=list[NotificationOut], include_in_schema=False)
 @router.get("/", response_model=list[NotificationOut])
 async def list_notifications(
     current_user: User = Depends(get_current_user),

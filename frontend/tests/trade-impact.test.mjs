@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculateTradeImpact } from "../src/lib/trade-impact.ts";
+import { calculateTradeImpact, saleWouldProfit } from "../src/lib/trade-impact.ts";
 
 const base = {
   quantity: 3,
@@ -75,4 +75,11 @@ test("preview flags insufficient cash, holdings, invalid quantity, and unavailab
   assert.equal(invalidQuantity.total, null);
   assert.equal(unavailablePrice.validPrice, false);
   assert.equal(unavailablePrice.total, null);
+});
+
+test("selling counts as a gain only after the fee and slippage are covered", () => {
+  assert.equal(saleWouldProfit(2664.6, 2668.6), false);   // up today, but below the buying price
+  assert.equal(saleWouldProfit(100.1, 100), false);       // above cost, but the sale costs eat the gain
+  assert.equal(saleWouldProfit(101, 100), true);
+  assert.equal(saleWouldProfit(101, 0), false);           // cost not known yet
 });

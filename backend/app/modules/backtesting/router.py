@@ -63,6 +63,7 @@ def _to_out(bt: Backtest) -> BacktestOut:
     )
 
 
+@router.post("", response_model=BacktestOut, status_code=201, include_in_schema=False)
 @router.post("/", response_model=BacktestOut, status_code=201)
 async def run_backtest_endpoint(
     payload: BacktestRequest,

@@ -145,7 +145,7 @@ def run_backtest(
                 qty = budget / (px * (1 + fee)) if px > 0 else 0
                 if qty > 1e-9:
                     cost = qty * px * (1 + fee)
-                    avg_cost = (avg_cost * shares + qty * px) / (shares + qty)
+                    avg_cost = (avg_cost * shares + cost) / (shares + qty)    # the buy fee is part of the cost
                     shares += qty
                     cash -= cost
                     trades.append({"date": date, "action": "buy", "price": round(px, 2),

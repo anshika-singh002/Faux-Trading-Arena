@@ -45,6 +45,8 @@ Thumbs.db
 logs/
 
 backend/faux_trading.db
+# generated signing key
+backend/.secret_key
 # database backups written before migrations (and manual copies)
 backend/faux_trading.db.*
 

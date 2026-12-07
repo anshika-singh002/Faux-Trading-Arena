@@ -2,15 +2,13 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { TrendingUp, ArrowLeft, Mail, Copy, CheckCircle } from "lucide-react";
+import { TrendingUp, ArrowLeft, Mail, CheckCircle } from "lucide-react";
 import { apiForgotPassword } from "@/lib/api";
 
 export default function ForgotPasswordPage() {
   const [email,     setEmail]     = useState("");
   const [loading,   setLoading]   = useState(false);
   const [error,     setError]     = useState("");
-  const [token,     setToken]     = useState<string | null>(null);
-  const [copied,    setCopied]    = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -18,21 +16,12 @@ export default function ForgotPasswordPage() {
     setError("");
     setLoading(true);
     try {
-      const res = await apiForgotPassword(email);
+      await apiForgotPassword(email);
       setSubmitted(true);
-      setToken(res.reset_token ?? null);
     } catch {
       setError("Something went wrong. Please try again.");
     } finally {
       setLoading(false);
-    }
-  }
-
-  function copyToken() {
-    if (token) {
-      navigator.clipboard.writeText(token);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
     }
   }
 
@@ -61,7 +50,7 @@ export default function ForgotPasswordPage() {
             <div style={{ marginBottom: "2rem" }}>
               <h1 style={{ fontSize: "1.5rem", fontWeight: 700, marginBottom: "0.375rem" }}>Forgot password?</h1>
               <p style={{ color: "var(--color-text-3)", fontSize: "0.875rem" }}>
-                Enter your email and we'll give you a reset token.
+                Enter your email to request a password reset.
               </p>
             </div>
 
@@ -101,7 +90,7 @@ export default function ForgotPasswordPage() {
                   fontFamily: "inherit",
                 }}
               >
-                {loading ? "Sending…" : "Get reset token"}
+                {loading ? "Sending…" : "Request reset"}
               </button>
             </form>
           </>
@@ -109,56 +98,24 @@ export default function ForgotPasswordPage() {
           <>
             <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
               <CheckCircle size={48} style={{ color: "var(--color-positive)", margin: "0 auto 1rem", display: "block" }} />
-              <h1 style={{ fontSize: "1.25rem", fontWeight: 700, marginBottom: "0.375rem" }}>Reset token ready</h1>
+              <h1 style={{ fontSize: "1.25rem", fontWeight: 700, marginBottom: "0.375rem" }}>Request received</h1>
               <p style={{ color: "var(--color-text-3)", fontSize: "0.875rem" }}>
-                Copy this token and use it on the reset password page.
+                If that email is registered, a reset token has been issued. Ask the server
+                administrator for it, then enter it on the reset password page.
               </p>
             </div>
 
-            {token ? (
-              <div style={{
-                background: "var(--color-bg-elevated)", border: "1px solid var(--color-border)",
-                borderRadius: "var(--radius-lg)", padding: "1.25rem", marginBottom: "1.5rem",
-              }}>
-                <div style={{ fontSize: "0.75rem", color: "var(--color-text-3)", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                  Your reset token
-                </div>
-                <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.75rem", color: "var(--color-brand)", wordBreak: "break-all", lineHeight: 1.6, marginBottom: "0.875rem" }}>
-                  {token}
-                </div>
-                <button
-                  onClick={copyToken}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 6, width: "100%",
-                    padding: "0.5rem 0.875rem", background: copied ? "var(--color-positive-dim)" : "var(--color-surface-2)",
-                    border: `1px solid ${copied ? "var(--color-positive)" : "var(--color-border)"}`,
-                    borderRadius: "var(--radius-md)", cursor: "pointer", fontFamily: "inherit",
-                    color: copied ? "var(--color-positive)" : "var(--color-text-2)", fontSize: "0.8125rem", fontWeight: 500,
-                    justifyContent: "center",
-                  }}
-                >
-                  {copied ? <><CheckCircle size={14} /> Copied!</> : <><Copy size={14} /> Copy token</>}
-                </button>
-              </div>
-            ) : (
-              <div style={{ background: "var(--color-warning-dim)", border: "1px solid var(--color-warning)", borderRadius: "var(--radius-md)", padding: "0.875rem", marginBottom: "1.5rem", fontSize: "0.875rem", color: "var(--color-text-2)" }}>
-                No account found with that email address.
-              </div>
-            )}
-
-            {token && (
-              <Link
-                href={`/reset-password?token=${token}`}
-                style={{
-                  display: "block", textAlign: "center", padding: "0.75rem",
-                  background: "var(--color-brand)", color: "var(--color-text-inv)",
-                  borderRadius: "var(--radius-md)", fontWeight: 700, fontSize: "0.875rem",
-                  textDecoration: "none", marginBottom: "1rem",
-                }}
-              >
-                Continue to reset password →
-              </Link>
-            )}
+            <Link
+              href="/reset-password"
+              style={{
+                display: "block", textAlign: "center", padding: "0.75rem",
+                background: "var(--color-brand)", color: "var(--color-text-inv)",
+                borderRadius: "var(--radius-md)", fontWeight: 700, fontSize: "0.875rem",
+                textDecoration: "none", marginBottom: "1rem",
+              }}
+            >
+              Enter reset token →
+            </Link>
           </>
         )}
 

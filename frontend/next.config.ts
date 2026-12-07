@@ -1,5 +1,8 @@
 import type { NextConfig } from "next";
 
+// Where /api/v1 is forwarded. Read at build time; Docker sets it to the backend service.
+const apiProxyUrl = process.env.API_PROXY_URL || "http://localhost:8000";
+
 const nextConfig: NextConfig = {
   output: "standalone",      // required for Docker multi-stage build
   reactStrictMode: true,
@@ -15,13 +18,12 @@ const nextConfig: NextConfig = {
   },
   // Proxy /api/v1/* to the FastAPI backend.
   // Next.js normalises away trailing slashes before the rewrite runs, so the
-  // backend receives paths without a trailing slash — that's why redirect_slashes=False
-  // is set in main.py so FastAPI serves both /portfolio and /portfolio/ identically.
+  // backend declares its collection routes both with and without the slash.
   async rewrites() {
     return [
       {
         source: "/api/v1/:path*",
-        destination: "http://localhost:8000/api/v1/:path*",
+        destination: `${apiProxyUrl}/api/v1/:path*`,
       },
     ];
   },

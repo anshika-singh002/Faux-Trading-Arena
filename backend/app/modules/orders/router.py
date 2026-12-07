@@ -46,6 +46,7 @@ class TransactionOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+@router.get("", response_model=list[OrderOut], include_in_schema=False)
 @router.get("/", response_model=list[OrderOut])
 async def list_orders(
     status: Optional[str] = Query(None),

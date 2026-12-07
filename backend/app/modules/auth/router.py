@@ -1,5 +1,6 @@
+import logging
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.security import HTTPAuthorizationCredentials
@@ -18,6 +19,7 @@ from app.modules.trading.locks import user_lock
 from app.core.config import settings
 
 router = APIRouter()
+logger = logging.getLogger("faux.auth")
 
 
 class RegisterRequest(BaseModel):
@@ -78,7 +80,7 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
         await db.rollback()
         raise HTTPException(status_code=400, detail="Email or username already taken")
 
-    token = create_access_token(subject=user.id)
+    token = create_access_token(user.id, user.hashed_password)
     return TokenResponse(
         access_token=token,
         user_id=user.id,
@@ -101,7 +103,7 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
 
     await UserService.update_last_login(db, user.id)
 
-    token = create_access_token(subject=user.id)
+    token = create_access_token(user.id, user.hashed_password)
     return TokenResponse(
         access_token=token,
         user_id=user.id,
@@ -140,7 +142,7 @@ async def demo_login(db: AsyncSession = Depends(get_db)):
                 user = await UserService.get_by_email(db, DEMO_EMAIL)
                 if not user:
                     raise HTTPException(status_code=503, detail="The demo account is not available. Please register instead.")
-    token = create_access_token(subject=user.id)
+    token = create_access_token(user.id, user.hashed_password)
     return TokenResponse(
         access_token=token,
         user_id=user.id,
@@ -155,7 +157,7 @@ class ChangePasswordRequest(BaseModel):
     new_password: str
 
 
-@router.post("/change-password")
+@router.post("/change-password", dependencies=[Depends(auth_rate_limit)])
 async def change_password(
     payload: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),
@@ -170,14 +172,21 @@ async def change_password(
     if payload.new_password == payload.current_password:
         raise HTTPException(status_code=422, detail="New password must differ from the current one")
     current_user.hashed_password = hash_password(payload.new_password)
+    current_user.password_reset_token = None
+    current_user.password_reset_expires = None
     await db.flush()
-    return {"message": "Password updated"}
+    # Every older token is now invalid, so hand this session a fresh one
+    return {"message": "Password updated",
+            "access_token": create_access_token(current_user.id, current_user.hashed_password)}
 
 
 @router.post("/logout")
-async def logout(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    # The token is revoked server-side (in-memory denylist) as well as discarded by the client
-    revoke_token(credentials.credentials)
+async def logout(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+):
+    # The token is revoked server-side as well as discarded by the client
+    await revoke_token(db, credentials.credentials)
     return {"message": "Logged out"}
 
 
@@ -192,47 +201,31 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=72)
 
 
-@router.post("/forgot-password", status_code=200)
+@router.post("/forgot-password", status_code=200, dependencies=[Depends(auth_rate_limit)])
 async def forgot_password(
     payload: ForgotPasswordRequest,
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Generate a password-reset token and return it directly in the response.
-    In a production app this would be e-mailed; here we return it in the JSON
-    so the user can paste it into the reset form without needing an SMTP server.
+    Generate a password-reset token and write it to the server log.
+    There is no e-mail delivery yet, so whoever runs the server passes the token on.
+    It is never returned to the requester: that would let anyone who knows an
+    e-mail address take over the account. The reply is the same for every address.
     """
-    from datetime import timedelta
-    from sqlalchemy import select
+    user = await UserService.get_by_email(db, payload.email)
 
-    result = await db.execute(
-        select(User).where(User.email == payload.email.strip().lower())
-    )
-    user = result.scalar_one_or_none()
+    if user and user.is_active and user.email != DEMO_EMAIL:
+        token = secrets.token_hex(32)          # 64-char hex string
+        user.password_reset_token   = token
+        user.password_reset_expires = datetime.now(timezone.utc) + timedelta(minutes=30)
+        await db.flush()
+        logger.warning("Password reset token for %s (valid 30 minutes): %s", user.email, token)
 
-    # Always return 200 so attackers cannot enumerate registered e-mails
-    if not user or not user.is_active:
-        return {
-            "message": "If that email is registered you will see a reset token below.",
-            "reset_token": None,
-            "note": "No account found with that email.",
-        }
-
-    token = secrets.token_hex(32)          # 64-char hex string
-    from datetime import timezone as _tz
-    user.password_reset_token   = token
-    user.password_reset_expires = datetime.now(_tz.utc) + timedelta(minutes=30)
-    await db.flush()
-
-    return {
-        "message": "Copy the token below and paste it into the reset-password form.",
-        "reset_token": token,
-        "expires_in": "30 minutes",
-        "note": "In production this would be sent by email instead of shown here.",
-    }
+    return {"message": "If that email is registered, a reset token has been issued. "
+                       "Ask the server administrator for it."}
 
 
-@router.post("/reset-password", status_code=200)
+@router.post("/reset-password", status_code=200, dependencies=[Depends(auth_rate_limit)])
 async def reset_password(
     payload: ResetPasswordRequest,
     db: AsyncSession = Depends(get_db),

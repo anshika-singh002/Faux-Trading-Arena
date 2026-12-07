@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 *.db
+.secret_key
 *.db.*
 venv/
 .venv/

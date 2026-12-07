@@ -30,6 +30,7 @@ class LeaderboardEntry(BaseModel):
     is_current_user: bool = False
 
 
+@router.get("", response_model=list[LeaderboardEntry], include_in_schema=False)
 @router.get("/", response_model=list[LeaderboardEntry])
 async def get_leaderboard(
     limit: int = Query(50, ge=1, le=100),

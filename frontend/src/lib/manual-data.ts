@@ -214,14 +214,14 @@ export const MANUAL_TOPICS: ManualTopic[] = [
       {
         title: "Recover a forgotten password",
         description:
-          "Click Forgot password? on the Login page, enter your email, and click Get reset token. Copy the generated token and use it on the Reset Password page.",
+          "Click Forgot password? on the Login page, enter your email, and click Request reset. Ask the server administrator for the token, then enter it on the Reset Password page.",
       },
     ],
     uiElements: [
       { label: "Create account", role: "Validates inputs and creates your personal virtual portfolio with ₹1,00,00,000 cash." },
       { label: "Sign in", role: "Authenticates with email and password and stores your session token." },
       { label: "Continue with demo account", role: "Logs into the shared demo workspace for quick exploration." },
-      { label: "Forgot password?", role: "Opens the reset-token generator to regain access to your account." },
+      { label: "Forgot password?", role: "Requests a password reset to regain access to your account." },
     ],
     callouts: [
       {

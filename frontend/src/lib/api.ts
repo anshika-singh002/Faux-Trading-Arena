@@ -80,6 +80,15 @@ export async function apiFetch<T = unknown>(
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
+  // The session was ended (password changed, logged out, expired): go back to sign-in
+  if (res.status === 401 && auth && getToken()) {
+    clearToken();
+    localStorage.removeItem("faux-auth-v5");   // the persisted user in auth-store.ts
+    // A full reload on purpose: it also drops everything the old session left in memory
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.assign("/login");
+  }
+
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
@@ -534,7 +543,10 @@ export async function apiGetMarketStatus(): Promise<{ is_open: boolean; as_of: s
 }
 
 export async function apiChangePassword(current_password: string, new_password: string): Promise<void> {
-  await apiFetch("/auth/change-password", { method: "POST", body: { current_password, new_password } });
+  const res = await apiFetch<{ access_token: string }>("/auth/change-password", {
+    method: "POST", body: { current_password, new_password },
+  });
+  setToken(res.access_token);   // the old token stopped working with the old password
 }
 
 export interface AssetInfo {
@@ -712,11 +724,7 @@ export async function apiCoachChat(message: string, history: { role: string; con
 
 // ── Forgot / Reset password ─────────────────────────────────
 
-export async function apiForgotPassword(email: string): Promise<{
-  message: string;
-  reset_token: string | null;
-  note?: string;
-}> {
+export async function apiForgotPassword(email: string): Promise<{ message: string }> {
   return apiFetch("/auth/forgot-password", {
     method: "POST",
     body: { email },
