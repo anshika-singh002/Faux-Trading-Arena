@@ -159,6 +159,9 @@ class TradingEngine:
         quantity = D(order.quantity)
         total, fee = trade_amounts(order.side, fill_price, quantity, settings.TRADING_FEE_PERCENT)
         realized_pnl = None
+        # A limit order was priced at its limit when placed; record what it actually filled at
+        order.estimated_total = total
+        order.estimated_fees = fee
 
         if order.side == "buy":
             user.virtual_balance = money(D(user.virtual_balance) - total - fee)

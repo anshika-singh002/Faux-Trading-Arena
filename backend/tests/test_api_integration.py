@@ -721,6 +721,9 @@ async def test_limit_order_confirms_trigger_on_a_fresh_price(client, monkeypatch
     assert await matcher.match_open_orders() == 1
     orders = (await client.get("/api/v1/orders/", headers=h)).json()
     assert orders[0]["avg_fill_price"] == pytest.approx(945.0)
+    # The order's total and fee show the fill price (10 x 945), not the 950 limit it was placed at
+    assert orders[0]["estimated_total"] == pytest.approx(9450.0)
+    assert orders[0]["estimated_fees"] == pytest.approx(9.45)
 
 
 async def test_limit_order_fills_on_simulated_prices_when_live_data_is_off(client, monkeypatch):
