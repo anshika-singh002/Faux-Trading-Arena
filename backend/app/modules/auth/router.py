@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -74,7 +75,7 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
             email=payload.email.strip().lower(),
             username=payload.username,
             display_name=payload.display_name,
-            hashed_password=hash_password(payload.password),
+            hashed_password=await asyncio.to_thread(hash_password, payload.password),
             virtual_balance=settings.INITIAL_VIRTUAL_BALANCE,
         )
     except IntegrityError:          # another request took the email or username a moment ago
@@ -94,7 +95,7 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
 @router.post("/login", response_model=TokenResponse, dependencies=[Depends(auth_rate_limit)])
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     user = await UserService.get_by_email(db, payload.email)
-    if not user or not verify_password(payload.password, user.hashed_password):
+    if not user or not await asyncio.to_thread(verify_password, payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -134,7 +135,7 @@ async def demo_login(db: AsyncSession = Depends(get_db)):
                     email=DEMO_EMAIL,
                     username="demo_trader",
                     display_name="Demo Trader",
-                    hashed_password=hash_password(secrets.token_urlsafe(32)),
+                    hashed_password=await asyncio.to_thread(hash_password, secrets.token_urlsafe(32)),
                     virtual_balance=settings.INITIAL_VIRTUAL_BALANCE,
                 )
                 await db.commit()
@@ -166,13 +167,13 @@ async def change_password(
 ):
     if current_user.email == DEMO_EMAIL:
         raise HTTPException(status_code=403, detail="The shared demo account's password cannot be changed")
-    if not verify_password(payload.current_password, current_user.hashed_password):
+    if not await asyncio.to_thread(verify_password, payload.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     if len(payload.new_password) < 8 or len(payload.new_password.encode()) > 72:
         raise HTTPException(status_code=422, detail="New password must be 8 to 72 characters")
     if payload.new_password == payload.current_password:
         raise HTTPException(status_code=422, detail="New password must differ from the current one")
-    current_user.hashed_password = hash_password(payload.new_password)
+    current_user.hashed_password = await asyncio.to_thread(hash_password, payload.new_password)
     current_user.password_reset_token = None
     current_user.password_reset_expires = None
     await db.flush()
@@ -261,7 +262,7 @@ async def reset_password(
     if len(payload.new_password.encode()) > 72:
         raise HTTPException(status_code=422, detail="Password must be at most 72 characters.")
 
-    user.hashed_password        = hash_password(payload.new_password)
+    user.hashed_password        = await asyncio.to_thread(hash_password, payload.new_password)
     user.password_reset_token   = None
     user.password_reset_expires = None
     await db.flush()

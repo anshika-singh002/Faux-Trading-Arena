@@ -10,6 +10,12 @@ import { useAssets } from "@/lib/assets";
 import { apiListStrategies, apiCreateStrategy, apiDeleteStrategy, type StrategyRow } from "@/lib/api";
 import type { ConditionIndicator, ConditionOperator, StrategyAction, PositionSizeType, StrategyRule } from "@/lib/types";
 
+/** A cleared or half-typed number field keeps the last valid value: NaN would be saved as null and rejected. */
+function finiteOr(text: string, fallback: number): number {
+  const n = parseFloat(text);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 const INDICATORS: { value: ConditionIndicator; label: string }[] = [
   { value: "price",           label: "Price" },
   { value: "sma_20",          label: "20-Day SMA" },
@@ -112,7 +118,7 @@ function RuleBuilder({
           <input
             type="number"
             value={rule.value}
-            onChange={(e) => onChange({ ...rule, value: parseFloat(e.target.value) })}
+            onChange={(e) => onChange({ ...rule, value: finiteOr(e.target.value, rule.value as number) })}
             style={{ ...selectStyle, width: 80, textAlign: "center" }}
           />
         )}
@@ -145,7 +151,7 @@ function RuleBuilder({
           min={1}
           max={100}
           value={rule.positionSizeValue}
-          onChange={(e) => onChange({ ...rule, positionSizeValue: parseFloat(e.target.value) })}
+          onChange={(e) => onChange({ ...rule, positionSizeValue: finiteOr(e.target.value, rule.positionSizeValue) })}
           style={{ ...selectStyle, width: 70, textAlign: "center" }}
         />
         <select

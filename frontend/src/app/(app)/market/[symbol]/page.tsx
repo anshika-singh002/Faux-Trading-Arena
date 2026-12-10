@@ -42,6 +42,7 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
   const [step, setStep]         = useState<"form" | "confirm" | "submitting" | "done" | "error">("form");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [placed, setPlaced]     = useState<PlaceOrderResponse | null>(null);
+  const [sellPnl, setSellPnl]   = useState<number | null>(null);   // realised P&L of the last filled sell
   // Live portfolio — fetched once
   const [liveCash, setLiveCash]     = useState<number>(user?.virtualBalance ?? 0);
   const [liveQty, setLiveQty]       = useState<number>(0);
@@ -149,6 +150,16 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
         quantity,
         price: orderType === "limit" ? parseFloat(limitPrice) : undefined,
       });
+      // P&L of a filled sell, from the fill (fees included) and the cost basis held BEFORE the sale.
+      // Must be worked out before the refresh below replaces (or zeroes) the position.
+      if (result.side === "sell" && result.status === "filled" && liveQty > 0) {
+        const soldQty = Math.min(result.quantity, liveQty);
+        const proceeds = result.estimated_total - result.estimated_fees;
+        const costRemoved = liveCostBasis > 0 ? liveCostBasis * (soldQty / liveQty) : soldQty * liveAvgCost;
+        setSellPnl(proceeds - costRemoved);
+      } else {
+        setSellPnl(null);
+      }
       // Refresh live portfolio data after trade
       const updated = await apiGetPortfolio();
       setLiveCash(updated.cash);
@@ -183,9 +194,7 @@ function TradePanel({ symbol, currentPrice }: { symbol: string; currentPrice: nu
     }
 
     if (side === "sell") {
-      const sellPrice = parseFloat(qty) * currentPrice;
-      const costBasis = parseFloat(qty) * liveAvgCost;
-      const profit    = sellPrice - costBasis;
+      const profit = sellPnl ?? 0;
       if (profit > 0) {
         return {
           icon: <TrendingUp size={28} />, color: "var(--color-positive)", bg: "var(--color-positive-dim)",

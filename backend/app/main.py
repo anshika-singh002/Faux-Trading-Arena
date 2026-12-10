@@ -45,7 +45,8 @@ async def lifespan(app: FastAPI):
     tasks = []
     if settings.LIVE_MARKET_DATA:
         tasks.append(asyncio.create_task(live_market.refresh_loop()))
-        tasks.append(asyncio.create_task(order_matcher.matcher_loop()))
+    # Limit orders must fill with or without live data (simulated prices when it is off)
+    tasks.append(asyncio.create_task(order_matcher.matcher_loop()))
     yield
     # Shutdown
     for task in tasks:

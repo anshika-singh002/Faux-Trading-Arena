@@ -694,3 +694,41 @@ async def test_limit_order_triggers_when_the_quote_equals_the_limit(client):
     await client.post("/api/v1/trading/order", json=order(side="sell", qty=10, order_type="limit", price=1100.2), headers=h)
     quote("SBIN", 1100.2)       # 1100.2 as a float is not exactly Decimal("1100.2")
     assert await matcher.match_open_orders() == 1
+
+
+# ── limit-order matcher: fresh prices and simulated mode ────────────────────
+
+async def test_limit_order_confirms_trigger_on_a_fresh_price(client, monkeypatch):
+    """A minutes-old cached quote that crosses the limit is re-checked on a fresh price first."""
+    h = await signup(client)
+    quote("SBIN", 1000.0)
+    await client.post("/api/v1/trading/order", json=order(qty=10, order_type="limit", price=950.0), headers=h)
+    live._quotes["SBIN"] = {"price": 940.0, "previous_close": 1000.0, "fetched_at": time.time() - 200}
+    fetched = []
+
+    async def fresh(symbol, max_age=15.0):
+        fetched.append(symbol)
+        return 990.0                               # the real price is back above the limit
+
+    monkeypatch.setattr(live, "fresh_price", fresh)
+    assert await matcher.match_open_orders() == 0
+    assert fetched == ["SBIN"]
+
+    async def fresh_low(symbol, max_age=15.0):
+        return 945.0
+
+    monkeypatch.setattr(live, "fresh_price", fresh_low)
+    assert await matcher.match_open_orders() == 1
+    orders = (await client.get("/api/v1/orders/", headers=h)).json()
+    assert orders[0]["avg_fill_price"] == pytest.approx(945.0)
+
+
+async def test_limit_order_fills_on_simulated_prices_when_live_data_is_off(client, monkeypatch):
+    from app.modules.market_data.router import MOCK_BASE_PRICES
+
+    monkeypatch.setattr(settings, "LIVE_MARKET_DATA", False)
+    h = await signup(client)
+    sim = MOCK_BASE_PRICES["SBIN"]
+    r = await client.post("/api/v1/trading/order", json=order(qty=1, order_type="limit", price=sim + 10), headers=h)
+    assert r.status_code == 201 and r.json()["status"] == "open"
+    assert await matcher.match_open_orders() == 1
